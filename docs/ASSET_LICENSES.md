@@ -1,0 +1,68 @@
+# Asset Licenses and Provenance
+
+Register of every asset that ships with, or is embedded into, a Project Outlaw build. The project uses **only original,
+project-owned assets** at v0.1.0. No third-party art, audio, fonts, models or textures have been imported, and nothing
+from existing games or franchises (including GTA, Watch Dogs or any other commercial series) is used. San Cordova is an
+original fictional setting.
+
+## 1. Project assets (original work)
+
+All items below were created specifically for Project Outlaw during this milestone and are owned by the project. Until a
+project-wide license is chosen, treat them as all-rights-reserved project property; record any future license decision
+in this file.
+
+| Asset | Path | Type | Source / author | Notes |
+| --- | --- | --- | --- | --- |
+| Game icon | `icon.svg` (`icon.svg.import`) | Vector icon, 256x256 | Original, authored for this project (hand-written SVG: amber frontier star on desert-night slate) | Project-owned. Set as `application/config/icon`; embedded in the web and Windows exports |
+| Ground grid shader | `assets/environment/materials/ground_grid.gdshader` | Spatial shader | Original, authored for this project | Project-owned. World-space grid used by the test range ground |
+| Test range blockout | `scripts/world/test_range.gd`, `scenes/world/test_range.tscn` | Procedural geometry + scene resources | Original, authored for this project | Project-owned. Boxes, colours, sky, environment and sun settings are generated/defined in project files; no external textures or meshes |
+| Placeholder player visual | `scenes/player/player.tscn` (`Visual` node, standard materials) | Engine primitive meshes (`CapsuleMesh`, `SphereMesh`, `BoxMesh`) and plain `StandardMaterial3D` colours | Original assembly, authored for this project | Project-owned. Built in the Godot editor from engine primitives; there is no imported model or texture |
+| UI layout and styling | `scenes/ui/*.tscn`, `scenes/application/main.tscn` | Engine `Control` nodes, `StyleBoxFlat` sub-resources, colour/size overrides | Original, authored for this project | Project-owned. No custom theme file or font files |
+| Scripts and tests | `scripts/**/*.gd`, `tests/**/*.gd`, `tests/**/*.tscn` | GDScript / text scenes | Original, authored for this project | Project-owned |
+| Tooling | `tools/run_tests.ps1`, `tools/export_builds.ps1`, `tools/serve_web.mjs` | PowerShell / Node.js scripts | Original, authored for this project | Project-owned |
+| Documentation | `README.md`, `docs/*.md` | Markdown text | Original, authored for this project | Project-owned |
+
+## 2. Engine-provided content (not project assets)
+
+These are supplied by Godot 4.8-stable and are not stored in the repository, but they are present in exported builds:
+
+| Component | Where it appears | License / terms | Action required |
+| --- | --- | --- | --- |
+| Godot Engine runtime and export templates | Embedded in `exports/windows/ProjectOutlaw.exe` and `exports/browser/` (`index.wasm`, `index.js`, `index.html` shell, audio worklets) | Godot Engine is MIT-licensed. Export templates also bundle third-party components under their own licenses (see the Godot license page and the `COPYRIGHT.txt` / license information shipped with the engine) | Before distributing builds publicly, add the Godot Engine and third-party license notices to a credits/license screen or an accompanying file as required by the engine's license documentation. No credits screen exists yet at v0.1.0 |
+| Default theme font and theme icons | Embedded inside the engine binary / export templates; used by all `Label`, `Button`, `PanelContainer` and other `Control` nodes | Part of the Godot engine's bundled content, covered by the engine's license notices | No font files are added to this repository. If the project later vendors a custom font, register it here with its license (for example SIL OFL 1.1) |
+| Default environment sky shader / `ProceduralSkyMaterial` | Referenced by `WorldEnvironment` in `test_range.tscn` | Part of the Godot engine (MIT) | None beyond engine notices |
+
+## 3. Development tools (not distributed with the game)
+
+| Tool | Version used | Role | License / cost |
+| --- | --- | --- | --- |
+| Godot Engine | 4.8-stable (`6b1d9928d`) | Editor, runtime, exporter | MIT, free |
+| Godot export templates | 4.8.stable | Export targets | Bundled engine components, free |
+| Node.js | v26.13.0 on this machine | Local static web server for testing | MIT, free |
+| Git | 2.55.0.windows.5 | Version control | GPL-2.0, free |
+| Windows PowerShell | 5.1+ | Helper scripts | Ships with Windows |
+
+No paid services, paid plugins, asset-store purchases or AI-generated media are used in this repository.
+
+## 4. Rules for adding new assets
+
+1. **Prefer original work** created inside the project (procedural geometry, shaders, simple primitives, hand-authored SVG).
+2. If an external asset is used, it must be free and permissively licensed for commercial use and modification (for
+   example CC0, CC-BY, SIL OFL for fonts, MIT/Apache for code and tools), or explicitly commissioned/owned by the project.
+   No "free for non-commercial use", "editorial only", ripped or unclear-license assets.
+3. Before committing an asset, add a row to the table in section 1 (or a new section for third-party assets) with:
+   - file path(s) and what it is;
+   - author / creator and source URL;
+   - license name and where the license text is kept (for example `docs/licenses/<name>.txt` or a URL);
+   - date obtained and whether it was modified (and how);
+   - attribution text, if the license requires one.
+4. Keep the original license file or a link to it. If attribution is required, surface it in the game's credits screen
+   (to be added with the first third-party asset) and in this file.
+5. Do not import content that resembles protected characters, logos, vehicles, music or locations from existing games
+   or other franchises.
+6. When an asset is removed, remove or mark its row in the same change.
+
+## 5. Current third-party asset count
+
+Zero. The repository and both exported builds contain no third-party art, audio, font, model, texture, or code files
+beyond the Godot engine's own runtime content listed in section 2.

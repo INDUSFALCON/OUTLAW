@@ -1,0 +1,78 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/loading_screen.gd" id="1_script"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_progress_bg"]
+bg_color = Color(0.117647, 0.14902, 0.2, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_progress_fill"]
+bg_color = Color(0.94902, 0.639216, 0.227451, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[node name="LoadingScreen" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_script")
+
+[node name="Background" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.0431373, 0.0627451, 0.0941176, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="Center"]
+theme_override_constants/separation = 22
+alignment = 1
+
+[node name="TitleLabel" type="Label" parent="Center/VBox"]
+theme_override_colors/font_color = Color(0.96, 0.94902, 0.917647, 1)
+theme_override_font_sizes/font_size = 60
+text = "PROJECT OUTLAW"
+horizontal_alignment = 1
+
+[node name="SubtitleLabel" type="Label" parent="Center/VBox"]
+theme_override_colors/font_color = Color(0.94902, 0.639216, 0.227451, 1)
+theme_override_font_sizes/font_size = 22
+text = "SAN CORDOVA"
+horizontal_alignment = 1
+
+[node name="Spacer" type="Control" parent="Center/VBox"]
+custom_minimum_size = Vector2(0, 6)
+mouse_filter = 2
+
+[node name="ProgressBar" type="ProgressBar" parent="Center/VBox"]
+custom_minimum_size = Vector2(660, 16)
+theme_override_styles/background = SubResource("StyleBoxFlat_progress_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_progress_fill")
+max_value = 1.0
+step = 0.001
+value = 0.0
+show_percentage = false
+
+[node name="StatusLabel" type="Label" parent="Center/VBox"]
+custom_minimum_size = Vector2(660, 0)
+theme_override_colors/font_color = Color(0.78, 0.83, 0.89, 1)
+theme_override_font_sizes/font_size = 22
+text = "Preparing..."
+horizontal_alignment = 1
+
+[node name="TipLabel" type="Label" parent="Center/VBox"]
+custom_minimum_size = Vector2(660, 0)
+theme_override_colors/font_color = Color(0.45, 0.51, 0.59, 1)
+theme_override_font_sizes/font_size = 18
+text = "Tip: Sprint with Shift, jump with Space, and press F3 for the performance overlay."
+horizontal_alignment = 1

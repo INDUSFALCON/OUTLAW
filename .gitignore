@@ -1,0 +1,19 @@
+# Godot 4 generated files
+.godot/
+*.translation
+*.uid.tmp
+
+# Local build outputs (export_presets.cfg is tracked, artifacts are not)
+exports/browser/*
+!exports/browser/.gitkeep
+exports/windows/*
+!exports/windows/.gitkeep
+exports/debug/
+
+# Local screenshots / performance captures
+artifacts/
+
+# Local tooling / OS noise
+.DS_Store
+Thumbs.db
+*.log

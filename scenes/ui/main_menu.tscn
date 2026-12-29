@@ -1,0 +1,196 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_script"]
+
+[sub_resource type="Gradient" id="Gradient_bg"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(0.027451, 0.0392157, 0.0588235, 1, 0.0588235, 0.0823529, 0.117647, 1, 0.113725, 0.0784314, 0.0470588, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_bg"]
+gradient = SubResource("Gradient_bg")
+width = 256
+height = 256
+fill_from = Vector2(0.1, 0)
+fill_to = Vector2(0.9, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_normal"]
+content_margin_left = 28.0
+content_margin_top = 14.0
+content_margin_right = 28.0
+content_margin_bottom = 14.0
+bg_color = Color(0.0784314, 0.101961, 0.145098, 0.9)
+border_width_left = 4
+border_color = Color(0.94902, 0.639216, 0.227451, 1)
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_hover"]
+content_margin_left = 28.0
+content_margin_top = 14.0
+content_margin_right = 28.0
+content_margin_bottom = 14.0
+bg_color = Color(0.137255, 0.172549, 0.231373, 0.98)
+border_width_left = 4
+border_color = Color(1, 0.741176, 0.352941, 1)
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_pressed"]
+content_margin_left = 28.0
+content_margin_top = 14.0
+content_margin_right = 28.0
+content_margin_bottom = 14.0
+bg_color = Color(0.94902, 0.639216, 0.227451, 1)
+border_width_left = 4
+border_color = Color(1, 0.8, 0.5, 1)
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_focus"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.78, 0.45, 0.9)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+expand_margin_left = 4.0
+expand_margin_top = 4.0
+expand_margin_right = 4.0
+expand_margin_bottom = 4.0
+
+[node name="MainMenu" type="CanvasLayer"]
+layer = 9
+script = ExtResource("1_script")
+
+[node name="Root" type="Control" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Background" type="TextureRect" parent="Root"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("GradientTexture2D_bg")
+expand_mode = 1
+stretch_mode = 0
+
+[node name="AccentBar" type="ColorRect" parent="Root"]
+offset_left = 150.0
+offset_top = 214.0
+offset_right = 246.0
+offset_bottom = 222.0
+mouse_filter = 2
+color = Color(0.94902, 0.639216, 0.227451, 1)
+
+[node name="Title" type="Label" parent="Root"]
+offset_left = 138.0
+offset_top = 228.0
+offset_right = 1860.0
+offset_bottom = 412.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.96, 0.94902, 0.917647, 1)
+theme_override_font_sizes/font_size = 130
+text = "PROJECT OUTLAW"
+
+[node name="Subtitle" type="Label" parent="Root"]
+offset_left = 150.0
+offset_top = 420.0
+offset_right = 1700.0
+offset_bottom = 462.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.76, 0.47, 1)
+theme_override_font_sizes/font_size = 26
+text = "SAN CORDOVA   //   THREE-PLAYER COOPERATIVE CRIME"
+
+[node name="Tagline" type="Label" parent="Root"]
+offset_left = 150.0
+offset_top = 474.0
+offset_right = 1600.0
+offset_bottom = 510.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 22
+text = "A browser-first open-world prototype. Build the technology before the city."
+
+[node name="Buttons" type="VBoxContainer" parent="Root"]
+offset_left = 150.0
+offset_top = 574.0
+offset_right = 510.0
+offset_bottom = 760.0
+theme_override_constants/separation = 16
+
+[node name="PlayButton" type="Button" parent="Root/Buttons"]
+custom_minimum_size = Vector2(360, 72)
+theme_override_colors/font_color = Color(0.91, 0.93, 0.96, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(0.06, 0.07, 0.09, 1)
+theme_override_font_sizes/font_size = 24
+theme_override_styles/focus = SubResource("StyleBoxFlat_btn_focus")
+theme_override_styles/hover = SubResource("StyleBoxFlat_btn_hover")
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
+text = "PLAY  —  TEST RANGE"
+alignment = 0
+
+[node name="QuitButton" type="Button" parent="Root/Buttons"]
+custom_minimum_size = Vector2(360, 72)
+theme_override_colors/font_color = Color(0.91, 0.93, 0.96, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(0.06, 0.07, 0.09, 1)
+theme_override_font_sizes/font_size = 24
+theme_override_styles/focus = SubResource("StyleBoxFlat_btn_focus")
+theme_override_styles/hover = SubResource("StyleBoxFlat_btn_hover")
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
+text = "QUIT TO DESKTOP"
+alignment = 0
+
+[node name="Hint" type="Label" parent="Root"]
+offset_left = 150.0
+offset_top = 780.0
+offset_right = 1300.0
+offset_bottom = 812.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.5, 0.56, 0.64, 1)
+theme_override_font_sizes/font_size = 19
+text = "First run? Click PLAY, then click the game view if the browser has not captured your mouse."
+
+[node name="VersionLabel" type="Label" parent="Root"]
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 150.0
+offset_top = -76.0
+offset_right = 1500.0
+offset_bottom = -40.0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.45, 0.51, 0.59, 1)
+theme_override_font_sizes/font_size = 19
+text = "BUILD 0.1.0"
+
+[node name="CreditLabel" type="Label" parent="Root"]
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -1000.0
+offset_top = -76.0
+offset_right = -150.0
+offset_bottom = -40.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.45, 0.51, 0.59, 1)
+theme_override_font_sizes/font_size = 19
+text = "ORIGINAL PROTOTYPE — ALL ASSETS PROJECT-OWNED"
+horizontal_alignment = 2

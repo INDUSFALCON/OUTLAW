@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Original Project Outlaw emblem: an amber frontier star on desert night slate. -->
+  <rect width="256" height="256" rx="48" fill="#0c1119"/>
+  <path d="M0 188 L256 132 L256 256 L0 256 Z" fill="#1a2433"/>
+  <path d="M0 214 L256 166 L256 180 L0 228 Z" fill="#f2a33a" opacity="0.55"/>
+  <circle cx="128" cy="112" r="86" fill="none" stroke="#26364d" stroke-width="6"/>
+  <path d="M128 40 L147.2 92.9 L203.4 95.3 L159.2 130.1 L173.8 184.7 L128 154 L82.2 184.7 L96.8 130.1 L52.6 95.3 L108.8 92.9 Z" fill="#f2a33a"/>
+  <path d="M128 76 L139.6 106.4 L171.8 107.8 L146.2 128.1 L155.1 159.1 L128 141.4 L100.9 159.1 L109.8 128.1 L84.2 107.8 L116.4 106.4 Z" fill="#0c1119"/>
+</svg>

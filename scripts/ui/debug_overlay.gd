@@ -1,0 +1,74 @@
+class_name DebugOverlay
+extends CanvasLayer
+## Lightweight performance/telemetry readout (F3).
+##
+## Samples the engine's built-in performance monitors a few times per second
+## instead of every frame, so it stays out of the way while profiling. Works
+## while paused and on the web build (values unsupported by a platform read 0).
+
+const REFRESH_INTERVAL := 0.25
+
+@onready var _label: Label = $Panel/DebugLabel
+
+var _time_since_refresh: float = 0.0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_enabled(false)
+
+
+func toggle() -> void:
+	set_enabled(not visible)
+
+
+func set_enabled(enabled: bool) -> void:
+	visible = enabled
+	set_process(enabled)
+	if enabled:
+		_refresh()
+
+
+func _process(delta: float) -> void:
+	_time_since_refresh += delta
+	if _time_since_refresh >= REFRESH_INTERVAL:
+		_time_since_refresh = 0.0
+		_refresh()
+
+
+func _refresh() -> void:
+	var lines := PackedStringArray([
+		"PERFORMANCE  [F3]",
+		"FPS            %d" % Engine.get_frames_per_second(),
+		"Frame          %.2f ms" % (_monitor_msec(Performance.TIME_PROCESS)),
+		"Physics        %.2f ms  (%.0f Hz)" % [
+			_monitor_msec(Performance.TIME_PHYSICS_PROCESS),
+			float(Engine.physics_ticks_per_second),
+		],
+		"Draw calls     %d" % int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"Primitives     %d" % int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		"Objects        %d" % int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		"Nodes          %d" % int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		"Static mem     %.1f MB" % (Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0),
+		"Video mem      %.1f MB" % (Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
+		"Renderer       %s / %s" % [
+			RenderingServer.get_current_rendering_method(),
+			RenderingServer.get_current_rendering_driver_name(),
+		],
+	])
+
+	var player := get_tree().get_first_node_in_group("player") as PlayerController
+	if player != null:
+		var position := player.global_position
+		lines.append("")
+		lines.append("PLAYER")
+		lines.append("State          %s" % player.get_state_name())
+		lines.append("Speed          %.2f m/s" % player.get_horizontal_speed())
+		lines.append("Position       %.1f, %.1f, %.1f" % [position.x, position.y, position.z])
+		lines.append("On floor       %s" % ("yes" if player.is_on_floor() else "no"))
+
+	_label.text = "\n".join(lines)
+
+
+func _monitor_msec(monitor: Performance.Monitor) -> float:
+	return Performance.get_monitor(monitor) * 1000.0
