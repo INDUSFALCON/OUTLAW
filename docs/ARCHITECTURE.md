@@ -4,10 +4,17 @@ Status: **v0.1.0** (Milestone 01 foundation + Milestone 02 player-controller cor
 This document describes what exists in the repository today. Future systems are listed only where they define an
 extension point or a boundary.
 
+> **Platform direction (2026-12-29): native PC (Windows x86_64) only.** v0.1.0 was built browser-first; the developer
+> has retired the browser-first approach and the web export. This supersedes the browser-first parts of the GDD/TDD and
+> master prompt. Web-specific pieces that already exist (the `Web` export preset, `GameManager.is_web`, the inline
+> loading branch in `Main`, `tools/serve_web.mjs`) are **unmaintained legacy**: they remain in code until a deliberate
+> cleanup removes them, and no new feature may depend on them.
+
 ## 1. Principles
 
-- **Browser-first, Windows secondary.** Every feature must work in a single-threaded WebGL 2 web export.
-  Nothing may depend on worker threads, `SharedArrayBuffer`, cross-origin isolation, GDExtension, or paid plugins.
+- **Native PC (Windows x86_64) is the only supported target.** Features must work in the Windows Desktop export on the
+  Compatibility renderer. Worker threads, GDExtension and desktop-only APIs are allowed when justified; paid services
+  still need approval. Legacy web code paths must not be extended.
 - **Small, explicit, testable pieces.** Pure logic lives in plain `RefCounted` classes (for example
   `PlayerStateMachine`) so it can be unit tested headlessly. Scene-bound scripts gather input and present results.
 - **One owner per concern.** The application root owns screen flow and pause state; `GameManager` stores the
@@ -21,11 +28,11 @@ extension point or a boundary.
 | Setting | Value | Why |
 | --- | --- | --- |
 | Engine | Godot 4.8-stable (pinned) | GDD/TDD section 12.1: pin one stable 4.x release |
-| Language | GDScript only (typed) | Web export; no C# |
-| Renderer | `gl_compatibility` (desktop and mobile) | WebGL 2 path for web exports; GDD/TDD section 12.2 restrictions |
+| Language | GDScript only (typed) | One language for the whole project; no C# |
+| Renderer | `gl_compatibility` (desktop and mobile) | GDD/TDD section 12.2 restrictions and low-end target hardware; kept unchanged after the native-PC-only decision |
 | Physics | Godot Physics, 60 Hz | GDD/TDD section 12.1 |
 | Viewport | 1920x1080, window override 1280x720, stretch `canvas_items`, aspect `expand` | 1080p target with a comfortable desktop window |
-| Texture import | S3TC/BPTC VRAM compression enabled | Desktop and web (desktop-oriented) export texture format |
+| Texture import | S3TC/BPTC VRAM compression enabled | Desktop export texture format |
 | Shadows | Atlas size 2048 for directional and positional lights | Limited dynamic shadows; one shadowed sun in the test range |
 | Autoloads | `GameManager`, `EventBus` | State/platform facts and cross-system events |
 
@@ -45,7 +52,8 @@ keep diffs minimal and verify with the automated checks.
 Autoloads are created before the main scene:
 
 - **`GameManager`** (`scripts/systems/game_manager.gd`): `state` (`enum State { BOOT, MAIN_MENU, LOADING, PLAYING, PAUSED }`),
-  `is_web` (cached `OS.has_feature("web")`), `set_state()` (ignores repeats, emits `state_changed(previous, current)`),
+  `is_web` (cached `OS.has_feature("web")`; always false on native PC, kept for the legacy web export),
+  `set_state()` (ignores repeats, emits `state_changed(previous, current)`),
   `is_in_gameplay()`, `capture_mouse()`, `release_mouse()`.
 - **`EventBus`** (`scripts/systems/event_bus.gd`): global signals for events that genuinely cross system boundaries:
   `player_spawned(player)`, `player_removed(player)`, `game_paused(paused)`. Keep this list small; prefer direct
@@ -58,7 +66,7 @@ Main (Node, PROCESS_MODE_ALWAYS)
 ├── WorldRoot (Node3D, PROCESS_MODE_PAUSABLE set in _ready)
 │   └── <current gameplay world>        instanced at runtime from a PackedScene
 ├── HUD (CanvasLayer)                   static in-game labels (location, region, objective, controls, build tag)
-├── MainMenu (CanvasLayer)              Play, Quit (hidden on web), version label
+├── MainMenu (CanvasLayer)              Play, Quit (hidden only on legacy web), version label
 ├── PauseMenu (CanvasLayer)             Resume, Quit to menu
 ├── DebugOverlay (CanvasLayer)          F3 telemetry panel (refreshes 4x per second, works while paused)
 └── LoadingScreen (CanvasLayer)         progress bar + status/error label
@@ -81,7 +89,7 @@ BOOT -> MAIN_MENU -> LOADING -> PLAYING <-> PAUSED
 - **Loading** sets `GameManager.state = LOADING`, hides other UI and shows the loading screen.
 - **Finish** (`_finish_loading`) clears `WorldRoot`, instances the world with `PROCESS_MODE_PAUSABLE`, enters `PLAYING`,
   shows the HUD and requests pointer capture.
-- **Pause** (`_input` on the `pause` action, or the browser/P path): only in `PLAYING`; pauses the scene tree, enters
+- **Pause** (`_input` on the `pause` action: `Esc` or `P` natively): only in `PLAYING`; pauses the scene tree, enters
   `PAUSED`, shows the pause menu, releases the mouse and emits `EventBus.game_paused(true)`.
 - **Resume**: only in `PAUSED`; unpauses, hides the pause menu, enters `PLAYING`, recaptures the mouse.
 - **Quit to menu**: unpauses, hides gameplay UI, frees the world, releases the mouse, enters `MAIN_MENU`.
@@ -93,21 +101,23 @@ BOOT -> MAIN_MENU -> LOADING -> PLAYING <-> PAUSED
 freezes gameplay and the debug overlay explicitly keeps running (`PROCESS_MODE_ALWAYS`). Input handling in `Main._input`
 is disabled while a load is in progress.
 
-### 3.2 Loading strategy (native threaded vs. single-threaded web)
+### 3.2 Loading strategy (desktop threaded; legacy inline fallback)
 
 | Build | Path | Mechanism |
 | --- | --- | --- |
-| Desktop, and web builds compiled *with* thread support | threaded | `ResourceLoader.load_threaded_request()`, progress polled in `Main._process()` until `THREAD_LOAD_LOADED`, then `load_threaded_get()` |
-| Web preset in this repository (`variant/thread_support=false`) | inline | waits two process frames so the loading screen draws, then `ResourceLoader.load()` on the main thread |
+| Native PC (Windows Desktop, all supported builds) | threaded | `ResourceLoader.load_threaded_request()`, progress polled in `Main._process()` until `THREAD_LOAD_LOADED`, then `load_threaded_get()` |
+| Legacy: Web preset (`variant/thread_support=false`) | inline | waits two process frames so the loading screen draws, then `ResourceLoader.load()` on the main thread |
 
-`_on_play_pressed()` selects the path with:
-`GameManager.is_web and not OS.has_feature("threads")`.
+`_on_play_pressed()` selects the path with `GameManager.is_web and not OS.has_feature("threads")`. On the supported
+Windows target `GameManager.is_web` is always false, so gameplay always loads through the threaded path; the inline
+branch exists only for the retired single-threaded web export.
 
 Two rules keep this safe:
 
 1. `_threaded_load_active` is true **only** while a threaded request is outstanding. `_process()` never polls a path
-   that was not requested (an unrequested path reports `THREAD_LOAD_INVALID_RESOURCE`, which silently broke the web
-   flow during development and is covered by the inline-loader checks in the smoke test).
+   that was not requested (an unrequested path reports `THREAD_LOAD_INVALID_RESOURCE`, which broke the legacy
+   single-threaded web flow during development; the inline path is still covered by the smoke test so the legacy code
+   does not rot silently).
 2. `_is_loading` guards re-entrancy. A failure sets both flags before returning to the menu.
 
 Gameplay worlds are registered in `Main.GAMEPLAY_SCENES`:
@@ -124,10 +134,13 @@ must not set `PROCESS_MODE_ALWAYS` on gameplay nodes.
 ### 3.3 Mouse capture policy
 
 - `GameManager.capture_mouse()` / `release_mouse()` wrap `Input.mouse_mode`.
-- Browsers only grant pointer lock from a user gesture; if the capture attempted at the end of loading is rejected,
-  `PlayerController` re-requests it on the first left click on the game view while `PLAYING`.
+- Natively, capture succeeds whenever the game requests it: entering gameplay captures the mouse, pausing and returning
+  to menus releases it, and resuming captures it again.
 - Mouse-look is event driven in `PlayerController._unhandled_input` and only applied while
   `Input.mouse_mode == Input.MOUSE_MODE_CAPTURED`.
+- Legacy web note: browsers only grant pointer lock from a user gesture, so `PlayerController` also re-requests capture
+  on a left click on the game view while `PLAYING` if the mouse is not captured. On native PC that branch is effectively
+  dead code kept for the legacy export.
 
 ## 4. Player
 
@@ -221,7 +234,7 @@ assets and stays tiny in the PCK.
 
 | Scene / script | Role |
 | --- | --- |
-| `scenes/ui/main_menu.tscn` / `main_menu.gd` | Title, Play, Quit (hidden on web), version/build footer. Emits `play_pressed`, `quit_pressed`. |
+| `scenes/ui/main_menu.tscn` / `main_menu.gd` | Title, Play, Quit (hidden only on legacy web), version/build footer. Emits `play_pressed`, `quit_pressed`. |
 | `scenes/ui/loading_screen.tscn` / `loading_screen.gd` | Progress bar and status text; `set_progress()`, `show_error()`. |
 | `scenes/ui/pause_menu.tscn` / `pause_menu.gd` | Resume / Quit to menu. Emits `resume_pressed`, `quit_to_menu_pressed`. |
 | `scenes/ui/hud.tscn` | Static in-game labels: `TEST RANGE`, region, objective, controls, build tag. Visible only in gameplay. |
@@ -249,7 +262,7 @@ Defined in `project.godot` (`[input]`):
   every `test_*` method of each suite listed in `SUITE_PATHS`, creates a fresh instance per test and exits non-zero on
   failure. No third-party test framework.
 - `tests/integration/smoke_flow.gd/.tscn` runs the real `main.tscn` headless and drives the complete flow and
-  locomotion (48 checks), including the inline-loader path used by single-threaded web builds.
+  locomotion (48 checks), including the legacy inline-loader path used by single-threaded web builds.
 - `tests/visual/capture_screens.gd/.tscn` runs the real `main.tscn` windowed, walks through every screen, writes PNGs
   and `perf_native.json` into `artifacts/screenshots/` (git-ignored) and prints the same perf dictionary.
 
@@ -261,9 +274,9 @@ See [TESTING.md](TESTING.md) for commands and what is verified where.
 | --- | --- | --- |
 | New gameplay world | `Main.GAMEPLAY_SCENES` + a scene under `scenes/world/` | Must run under `PROCESS_MODE_PAUSABLE`; register a title for the loading screen |
 | New player states | `PlayerStateMachine.State`, `update()`, unit tests, `PlayerController` | Add animation/input/network implications with the state (GDD/TDD section 4.2) |
-| Vehicles | `scripts/vehicle/`, `scenes/vehicles/`, `data/vehicles/` | Local physics prototype first; browser input and camera modes need their own tests |
+| Vehicles | `scripts/vehicle/`, `scenes/vehicles/`, `data/vehicles/` | Local physics prototype first; keyboard/gamepad input and camera modes need their own tests |
 | Combat | `scripts/combat/`, layer 6 `hitbox` | Hitboxes and damage flow are server/host authoritative later |
-| Networking | `scripts/multiplayer/` | Host-authoritative model from the GDD/TDD; `PlayerController` is local-only. Use WebRTC/WebSocket-compatible transport when the prototype starts; nothing in the current code assumes a transport |
+| Networking | `scripts/multiplayer/` | Host-authoritative model from the GDD/TDD; `PlayerController` is local-only. With native PC only, standard desktop transports (for example ENet/UDP, or a relay service) are available instead of browser WebRTC; the transport is chosen in the networking prototype and nothing in the current code assumes one |
 | World streaming / save / audio | `maps/`, `data/`, `scripts/systems/` | Not implemented; add their docs (`WORLD_STREAMING.md`, `SAVE_SYSTEM.md`, `NETWORKING.md`) with the first real implementation |
 | Settings / launcher UI | `scenes/ui/` | Menus are passive views driven by `Main`; keep that split |
 

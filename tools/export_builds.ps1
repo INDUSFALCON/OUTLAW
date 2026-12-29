@@ -1,13 +1,15 @@
 <#
 .SYNOPSIS
-Exports Project Outlaw to the browser and/or Windows Desktop builds using the presets in export_presets.cfg.
+Exports Project Outlaw to the supported Windows Desktop build (and/or the legacy Web build) using the presets in export_presets.cfg.
 
 .DESCRIPTION
-Release outputs (default):
-  * Web             exports/browser/index.html
+Supported release output (default, -Target windows):
   * Windows Desktop exports/windows/ProjectOutlaw.exe
 
-Debug outputs (-Mode debug) go to exports/debug/browser and exports/debug/windows.
+Legacy outputs (-Target web or -Target all; unmaintained since the native-PC-only direction change):
+  * Web             exports/browser/index.html
+
+Debug outputs (-Mode debug) go to exports/debug/windows and exports/debug/browser.
 All of exports/ is git-ignored build output.
 
 Requires Godot 4.8-stable with its export templates installed (matching version).
@@ -20,7 +22,7 @@ Godot executable to use. Defaults to $env:GODOT_BIN, then the pinned local insta
 release (default) or debug. Debug exports keep readable script stack traces.
 
 .PARAMETER Target
-all (default), web or windows.
+windows (default) for the supported native PC target; web or all for legacy web combinations.
 
 .PARAMETER Clean
 Delete existing files (except .gitkeep) in each target output folder before exporting.
@@ -29,15 +31,18 @@ Delete existing files (except .gitkeep) in each target output folder before expo
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1
 
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1 -Mode debug -Target web
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1 -Mode debug
+
+.EXAMPLE
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1 -Target web   # legacy, unmaintained
 #>
 [CmdletBinding()]
 param(
     [string]$Godot = $env:GODOT_BIN,
     [ValidateSet('release', 'debug')]
     [string]$Mode = 'release',
-    [ValidateSet('all', 'web', 'windows')]
-    [string]$Target = 'all',
+    [ValidateSet('windows', 'web', 'all')]
+    [string]$Target = 'windows',
     [switch]$Clean
 )
 

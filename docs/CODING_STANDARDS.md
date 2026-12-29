@@ -7,8 +7,11 @@ exists today; follow them for new work.
 
 - **GDScript only**, written for Godot 4.8. No C#, no GDExtension, no engine forks.
 - **No new dependencies** (addons, plugins, packages, paid services) without a stated reason and the developer's
-  approval. The test harness, web server and helper scripts are intentionally zero-dependency.
-- **Browser-first:** any feature must work in the single-threaded WebGL 2 export and on native Windows.
+  approval. The test harness and helper scripts are intentionally zero-dependency (the legacy web server helper likewise).
+- **Native PC only (Windows x86_64):** features must work on the 64-bit Windows desktop build, which is the only
+  supported target since the 2026-12-29 direction change (superseding the earlier browser-first constraint). The legacy
+  web code paths from v0.1.0 may remain in the tree but must not be extended, and new features do not need web
+  compatibility.
 - **Assets:** original or permissively licensed only; record every new asset in [ASSET_LICENSES.md](ASSET_LICENSES.md)
   before committing it.
 
@@ -44,7 +47,8 @@ scene tree (see `player_state_machine.gd`).
   5. public methods;
   6. private helpers (leading underscore).
 - Use `##` doc comments for classes, signals and public methods; use `#` inside functions to explain *why* a decision
-  was made (for example why the web path must not poll the threaded loader). Keep comments truthful when code changes.
+  was made (for example why the threaded loader is only polled while a real threaded request is outstanding). Keep
+  comments truthful when code changes.
 - Prefer explicit state and small functions over deep inheritance. No `class_name` on scripts that nothing references.
 - Strings shown in the UI use plain ASCII punctuation (`-`, `...`) to stay identical in every font and console.
 - Keep functions short enough to read in one screen; extract helpers when a callback grows past roughly 40 lines.
@@ -69,18 +73,25 @@ scene tree (see `player_state_machine.gd`).
   `game_paused`). Local communication uses direct parent/child signals. Adding a signal to `EventBus` requires a
   one-line `##` comment explaining who emits it and why a direct signal is not enough.
 
-## 6. Browser compatibility rules
+## 6. Platform rules (native PC)
 
-- Never assume worker threads exist. `ResourceLoader.load_threaded_request()` is only used when
-  `OS.has_feature("threads")` is true; the web preset ships with `variant/thread_support=false`.
-- Platform branches use `GameManager.is_web` (cached `OS.has_feature("web")`) or `OS.has_feature("threads")`, never
-  user-agent sniffing.
-- Do not expect pointer lock to be granted on load; browsers grant it only from a user gesture. Re-request capture on a
-  click inside gameplay and check `Input.mouse_mode == Input.MOUSE_MODE_CAPTURED` before applying mouse motion.
-- Do not show "Quit application" style actions on web (the main menu hides its Quit button when `GameManager.is_web`).
-- Gameplay scripts must not read or write host filesystem paths; use `res://` for game data and `user://` for anything
-  that must persist (none yet). Tools and tests may use absolute paths.
-- Any change to input, loading, rendering or audio must be re-checked in the web export (see [TESTING.md](TESTING.md)).
+- **Target:** 64-bit Windows desktop (`Windows Desktop` preset, Compatibility renderer). Do not spend effort on web,
+  mobile or console compatibility unless the developer changes the platform direction again.
+- **Threads and extensions are allowed on native PC** when there is a concrete need: worker threads, threaded resource
+  loading and (with justification and approval, per section 1) GDExtension are no longer off-limits. Prefer pure GDScript
+  and built-in engine features first; every added dependency must earn its maintenance and distribution cost.
+- **Legacy web code paths** (`GameManager.is_web`, the inline loading branch in `Main`, the hidden Quit button condition,
+  the `Web` export preset, `tools/serve_web.mjs`) stay as unmaintained legacy until a deliberate cleanup removes them.
+  Do not add new `is_web` branches or web-only workarounds, and do not leave them half-broken when editing adjacent code.
+- **Mouse capture on native:** gameplay captures the pointer (`GameManager.capture_mouse()`); pause and menus release it
+  (`release_mouse()`); resuming recaptures it. Apply mouse motion only while `Input.mouse_mode == Input.MOUSE_MODE_CAPTURED`.
+- **File paths:** game scripts use `res://` for game data and `user://` for anything that must persist (none yet); do not
+  hard-code developer machine paths in game scripts. Tool scripts may use absolute paths and document their fallbacks.
+- **Project-wide settings:** the renderer stays `gl_compatibility` for now because it matches the GDD/TDD target low-end
+  hardware; changing renderer, resolution policy, physics engine or version is a deliberate, measured decision, not a
+  drive-by edit.
+- Any change to input, loading, rendering or audio must be re-checked with the automated checks and, when visual, the
+  windowed capture on native Windows (see [TESTING.md](TESTING.md)).
 
 ## 7. Performance rules
 
@@ -115,7 +126,7 @@ scene tree (see `player_state_machine.gd`).
 ## 10. Git and change hygiene
 
 - Commit small, focused changes with imperative messages, for example:
-  `Add test range blockout geometry`, `Fix web inline loading path`.
+  `Add test range blockout geometry`, `Fix single-threaded inline loading path`.
 - Never commit `.godot/`, `exports/`, `artifacts/` or local logs; they are ignored by `.gitignore`.
 - Keep the project runnable after every commit: run `tools/run_tests.ps1` before committing gameplay or tooling changes.
 - Per the project master prompt, do not commit or push unless the developer authorizes it. The initial v0.1.0 commit was

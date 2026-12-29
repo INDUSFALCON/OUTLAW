@@ -1,6 +1,9 @@
 # Testing
 
-What is tested, how to run it, what was verified for v0.1.0, and what still needs a human in a real browser.
+What is tested, how to run it, what was verified, and what still needs a human on native Windows.
+
+> **Platform direction (2026-12-29): native PC only.** Windows x86_64 is the only supported target. The web checks from
+> v0.1.0 are kept below as a historical record only; the web export is legacy and unmaintained.
 
 ## 1. Test layers
 
@@ -9,7 +12,7 @@ What is tested, how to run it, what was verified for v0.1.0, and what still need
 | Unit tests | `tests/unit/*.gd` via `tests/test_runner.gd` | Godot `--headless` script (a few seconds) | Pure logic: state transitions, signal rules, GameManager state machine |
 | Integration smoke test | `tests/integration/smoke_flow.tscn` + `.gd` | Godot `--headless --fixed-fps 60` (a few seconds) | The real `main.tscn` boots and the whole menu -> loading -> gameplay -> pause -> quit flow works, plus real physics locomotion and both loading paths |
 | Visual capture | `tests/visual/capture_screens.tscn` + `.gd` | Windowed desktop session (under a minute) | Every screen renders correctly; saves 7 PNGs and `perf_native.json` to `artifacts/screenshots/` |
-| Manual / browser QA | Checklist in section 5 | Real browser, Windows build | Pointer lock, mouse look, real keyboard input, platform visuals |
+| Manual PC QA | Checklist in section 6 | Source run and the exported `ProjectOutlaw.exe` | Real keyboard/mouse feel, pointer capture, real Windows build behaviour, visuals |
 
 There is no third-party test framework or addon. `tests/test_suite.gd` provides `check_true`, `check_false`,
 `check_equal`, `check_approx`; `tests/test_runner.gd` lists suites in `SUITE_PATHS`, runs every `test_*` method on a
@@ -78,6 +81,7 @@ All commands return exit code 0 on success and 1 on failure.
 2. Boots into `MAIN_MENU` with menu visible, loading + HUD hidden.
 3. Pressing Play (emitting the button's `pressed` signal) enters `LOADING`, shows the loading screen, hides the menu.
 4. Threaded load finishes in real time (wall-clock wait helper) and enters `PLAYING`; loading hidden, HUD visible.
+   This is the path every supported Windows build takes.
 5. `WorldRoot` holds exactly one world, which runs `PROCESS_MODE_PAUSABLE`; player is in group `player`, spawns at
    `(0, 0.05, 16)` (within 0.5 m), lands on the floor and starts `IDLE`.
 6. Walk: holding `move_forward` for 60 physics ticks reaches `MOVING`, horizontal speed 4.5 +/- 0.2 m/s, covers > 3.5 m
@@ -91,9 +95,10 @@ All commands return exit code 0 on success and 1 on failure.
 12. Pause -> emit Quit to menu button: state `MAIN_MENU`, tree unpaused, world cleared, menu/HUD/pause visibility
     correct, player removed from the tree.
 13. Second Play: loads `PLAYING` again, respawns the player, still exactly one world.
-14. Inline loader path used by single-threaded web builds: calling `_begin_loading(..., true)` enters `LOADING`,
-    reaches `PLAYING`, spawns and lands the player, and leaves exactly one world. This path does **not** use the
-    threaded loader and therefore avoids the web-only polling bug fixed in v0.1.0.
+14. Legacy inline loader path (kept for the retired single-threaded web export): calling `_begin_loading(..., true)`
+    enters `LOADING`, reaches `PLAYING`, spawns and lands the player, and leaves exactly one world. Windows builds never
+    take this branch (`GameManager.is_web` is false), but keeping the check prevents the legacy code from rotting
+    silently until it is removed.
 
 It also prints a headless telemetry snapshot (nodes, static memory, and zeroes for rendering monitors, which need a
 display).
@@ -127,76 +132,84 @@ Godot's resource scanner and exports ignore captures. It writes:
 The capture fails (exit 1) if gameplay does not start or the pause input does not pause. Inspect the PNGs after
 running it; the images are the assertion for layout and rendering.
 
-## 6. Manual QA checklist
+## 6. Manual QA checklist (native Windows)
 
-Run this before calling a milestone done, on the machine(s) you care about. Automated checks cover logic and flow;
-the items marked **manual** below cannot be proven by the headless suite.
+Run this before calling a milestone done. Automated checks cover logic and flow; the items below cover real
+input and the exported build.
 
 ### 6.1 Source run (editor F5 or CLI `--path .`)
 
-- [ ] Main menu renders, Play has focus, keyboard navigation works.
-- [ ] Play shows the loading screen and enters the Test Range with HUD and player visible.
+- [ ] Main menu renders, Play has focus, keyboard navigation works, **Quit to Desktop** is visible and closes the app.
+- [ ] Play shows the loading screen and enters the Test Range with HUD and player visible; the mouse cursor is captured.
 - [ ] Walk in all four directions relative to the camera; character model turns toward movement.
-- [ ] Sprint and jump; land on the crate steps, the ramp and the platform.
-- [ ] Mouse look rotates the camera smoothly; camera does not clip through the pillars or walls (**manual**).
+- [ ] Sprint and jump; land on the crate steps, the ramp and the platform. Walk into the barrier at the range centre
+      and confirm the player stops/slides instead of passing through.
+- [ ] Mouse look rotates the camera smoothly; camera does not clip through the pillars or walls.
 - [ ] `F3` toggles the overlay; values update; player state/speed/position block appears.
-- [ ] `Esc` or `P` pauses; the world freezes; Resume continues; Quit to menu works; starting a second session works.
-- [ ] `Quit` in the main menu closes the application.
-- [ ] Gamepad: left stick moves, right stick looks, RB sprints, bottom face button jumps, Start pauses (**manual**;
-      not tested on physical hardware for v0.1.0).
+- [ ] `Esc` or `P` pauses; the cursor is released; the world freezes; Resume continues and recaptures the mouse.
+- [ ] Quit to menu works; starting a second session works.
+- [ ] Gamepad: left stick moves, right stick looks, RB sprints, bottom face button jumps, Start pauses (**not yet
+      tested on physical hardware**).
+- [ ] Window resize (for example maximise, 1920x1080 fullscreen) keeps UI readable with no clipping.
 
-### 6.2 Web build
+### 6.2 Windows release build
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1 -Target web
-node tools/serve_web.mjs
-# open http://localhost:8060/ in a normal (top-level) browser tab
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1
+# then run exports\windows\ProjectOutlaw.exe
 ```
 
-- [ ] Main menu renders; **Quit** button is not shown on web.
-- [ ] Play -> brief loading screen -> Test Range with HUD and player.
-- [ ] First click on the game view grants pointer lock (cursor disappears); mouse look rotates the camera (**manual**).
-- [ ] `W A S D`, `Shift`, `Space` move/sprint/jump; `F3` overlay shows FPS, frame/physics ms, draw calls, renderer
-      `gl_compatibility / opengl3`.
-- [ ] `Esc` (browser may consume the first press to release pointer lock) or `P` pauses; Resume continues; Quit to
-      menu returns to the title; a second session loads.
-- [ ] No errors in the browser console other than expected pointer-lock rejections when the page is embedded or
-      not focused.
+- [ ] `ProjectOutlaw.exe` launches without a console window and shows the main menu.
+- [ ] Play loads the Test Range; movement, camera, F3, pause/resume, quit-to-menu and quit-to-desktop all work as in
+      the source run.
+- [ ] The process exits cleanly when quitting.
+- [ ] Any antivirus/SmartScreen prompt is noted (the build is unsigned).
 
-### 6.3 Exported builds
+### 6.3 Legacy web build (retired, optional)
 
-- [ ] `exports/windows/ProjectOutlaw.exe` launches, shows the main menu, plays, pauses and quits.
-- [ ] Reloading the web page after a hard refresh works (no stale cache issues).
+The v0.1.0 web export could be served with `node tools/serve_web.mjs` and opened in a Chromium-based browser. It is no
+longer part of acceptance testing and receives no maintenance. It had one known unverified area: pointer lock / mouse
+look in a normal top-level browser tab.
 
-## 7. What was verified for v0.1.0
+## 7. What was verified
+
+### 7.1 Native checks (maintained)
 
 | Check | How | Result |
 | --- | --- | --- |
-| Unit tests | `tools/run_tests.ps1` | 12 tests, 0 failed |
-| Integration smoke test | `tools/run_tests.ps1` | 48 checks, 0 failed, exit 0 |
-| Windowed visual capture | `capture_screens.tscn` run directly | 7 PNGs at 1280x720, all inspected; perf JSON written |
-| Windows release build | Launched `exports/windows/ProjectOutlaw.exe`, captured main menu, sent Enter, captured gameplay | Menu and Test Range rendered; process closed |
-| Web release build | Served `exports/browser/` with `tools/serve_web.mjs` on port 8060, opened in the OpenCode desktop browser (Chromium, WebGL 2) | Menu rendered (no Quit button), Play -> loading -> gameplay, F3 overlay, pause/resume worked; see limitations below |
-| Web keyboard input | Synthetic `KeyboardEvent`s dispatched on the canvas in the browser page | Player walked (4.50 m/s, position moved from z=-1.8 to z=-3.5 then stopped); `Escape` toggled pause/resume |
-| Debug export variant | `tools/export_builds.ps1 -Mode debug` for both presets | Exported to `exports/debug/browser/` (~31.1 MB) and `exports/debug/windows/` (`ProjectOutlaw.exe` + console wrapper, ~94.1 MiB), exit code 0; outputs were not launched and were deleted afterwards |
+| Unit tests | `tools/run_tests.ps1` | **12 tests, 0 failed** |
+| Integration smoke test | `tools/run_tests.ps1` | **48 checks, 0 failed**, exit 0 |
+| Windowed visual capture | `capture_screens.tscn` run directly, then re-run via `tools/run_tests.ps1 -WithVisualCapture` after the direction change | 7 PNGs at 1280x720, all inspected (updated native-PC main menu text confirmed); perf JSON rewritten (1311 fps uncapped, 80 draw calls) |
+| Windows release build — gameplay | Launched `exports/windows/ProjectOutlaw.exe`, captured main menu, sent Enter, captured gameplay | Menu and Test Range rendered with HUD + player; process closed |
+| Windows release build — current | `tools/export_builds.ps1` default target after the direction change, rebuilt `exports/windows/ProjectOutlaw.exe`; relaunched | Export exit 0; executable started with window title "Project Outlaw" (~167 MB working set), then closed |
+| Debug Windows export | `tools/export_builds.ps1 -Mode debug -Target windows` (before the direction change) | `ProjectOutlaw.exe` + `ProjectOutlaw.console.exe` produced (~94.1 MiB), exit 0; not launched; deleted afterwards |
 | Engine exit warning | Observed in headless runs using threaded load | `WARNING: 1 ObjectDB instance was leaked at exit` (one RefCounted); reproduced with a standalone threaded-load probe; exit code stays 0 |
 
-### Not verified for v0.1.0 (needs a human in a normal browser / on hardware)
+### 7.2 Historical browser-first checks (v0.1.0, before the 2026-12-29 direction change; retired)
 
-- **Pointer lock and mouse-look in the web build.** The embedded OpenCode browser rejected `requestPointerLock` with
-  `WrongDocumentError` / `SecurityError: The root document of this element is not valid for pointer lock`, so the
-  browser test could not exercise mouse-look. Mouse-look was verified natively (injected `InputEventMouseMotion` rotated
-  the camera in `04_gameplay_moving_jump.png`), and the web code path for mouse-look is the same script, but the browser
-  pointer-lock grant itself remains to be confirmed in a normal browser tab.
-- **Real `Esc` handling in browsers.** Browsers may use the first `Esc` to exit pointer lock without delivering a
-  key event to the page. `P` always toggles pause, and the pause menu's Resume button works with the mouse; confirm the
-  exact `Esc` behaviour in your target browsers. No `pointerlockchange` handler exists yet.
-- **Physical gamepad input**, high-DPI touch devices, Safari/Firefox, and mobile browsers.
-- **Low-end target hardware** (Ryzen 3 1200 / GTX 1650 / 8 GB RAM / HDD). All measurements so far are on the
-  development machine; see [PERFORMANCE.md](PERFORMANCE.md).
+| Check | How | Result |
+| --- | --- | --- |
+| Web release build (single-threaded) | Served `exports/browser/` with `tools/serve_web.mjs` on port 8060, opened in the OpenCode desktop browser (Chromium, WebGL 2) | Menu rendered (Quit hidden), Play -> loading -> gameplay, F3 overlay showed FPS 60 / frame 4.2-4.4 ms / draw calls 60-64 / `gl_compatibility / opengl3`, `Esc` pause/resume worked |
+| Web keyboard input | Synthetic `KeyboardEvent`s dispatched on the canvas in the browser page | Player walked (4.50 m/s, z -1.8 -> -3.5, then stopped); `Esc` toggled pause/resume |
+| Web rebuild reload | Reloaded the rebuilt release export in the same browser | Booted to "Project Outlaw", canvas 1296x894, zero console errors |
+| Legacy debug Web export | `tools/export_builds.ps1 -Mode debug -Target web` | Produced `exports/debug/browser/` (~31.1 MB), exit 0; not launched; deleted afterwards |
+| Full release export (`-Target all`) | `tools/export_builds.ps1` (old default) | Web ~30.9 MB, Windows ~99.7 MiB |
+
+Known unverified items from that era: pointer lock and mouse-look in a real top-level browser (the embedded test browser
+rejected `requestPointerLock`; native mouse-look was verified by injecting `InputEventMouseMotion` in the capture), and
+first-`Esc` behavior when a browser consumes it to release the pointer. Neither is pursued now that web is retired.
+
+### 7.3 Not yet verified on native PC
+
+- **Real human mouse + keyboard play** in the exported build (automation drove Play via a synthetic Enter key and
+  gameplay was verified via screenshots; pointer capture in the exported exe has not been exercised by a physical mouse).
+- **Physical gamepad input.**
 - **Opening the project interactively in the Godot editor GUI** (the project has been loaded, imported, run and
   exported through the Godot CLI).
-- **Launching the debug export builds** (they were produced successfully but not run; see the table above).
+- **Launching the debug Windows build** (it was produced successfully but not run).
+- **Low-end target hardware** (Ryzen 3 1200 / GTX 1650 / 8 GB RAM / HDD) and 1080p rendering performance; see
+  [PERFORMANCE.md](PERFORMANCE.md).
+- **Window resizing / fullscreen / multi-monitor / DPI scaling behavior.**
 
 ## 8. Known warnings and quirks
 
@@ -204,9 +217,8 @@ node tools/serve_web.mjs
 | --- | --- |
 | `WARNING: 1 ObjectDB instance was leaked at exit` after headless runs that use the threaded loader, including the smoke test and the raw probe | Engine-level for our usage (one `RefCounted`); documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 10. Exit code is 0. Re-check after engine updates |
 | Headless telemetry shows `fps=1`, `draw_calls=0`, `video_mem=0.0` | Expected: headless uses a dummy display; use the windowed capture or in-game F3 overlay for rendering numbers |
-| Web F3 overlay shows `Static mem 0.0 MB` | `Performance.MEMORY_STATIC` is not reported in this web build; other web telemetry (frame ms, physics ms, draw calls, primitives, objects, nodes, video mem) is populated |
-| `Static mem` / draw call values differ between web and native | Different platform baselines and rendering paths; compare like with like |
-| Smoke test prints `player is grounded before jumping` only after landing waits | If this fails, earlier failures usually explain it; read the first FAIL line |
+| *(Legacy web)* F3 overlay showed `Static mem 0.0 MB` | `Performance.MEMORY_STATIC` was not reported in the web build; not relevant to native PC |
+| `prompt is grounded before jumping` check depends on earlier landing wait | If it fails, earlier failures usually explain it; read the first FAIL line |
 
 ## 9. Adding tests
 

@@ -3,10 +3,29 @@
 All notable changes to Project Outlaw. Format loosely follows Keep a Changelog; versions follow the project version in
 `project.godot` (`application/config/version`).
 
+## [Unreleased]
+
+### Changed
+
+- **Platform direction (2026-12-29): native PC (Windows x86_64) only.** The browser-first approach and the web export
+  are retired from active development, acceptance criteria and testing. This supersedes the browser-first/browser
+  delivery parts of the GDD/TDD and master prompt for future work. The v0.1.0 Web preset, the inline web loading
+  fallback in `Main`, `tools/serve_web.mjs` and related web code remain in the repository as **unmaintained legacy**
+  until a deliberate cleanup removes them.
+- `tools/export_builds.ps1` now defaults to `-Target windows` (previously `all`). `-Target web` and `-Target all` still
+  work for legacy web builds but are no longer part of acceptance testing.
+- Main menu tagline/hint (`scenes/ui/main_menu.tscn`) and the project description (`project.godot`) now describe a
+  native PC prototype instead of a browser-first one. The hint mentions the native pause/release-mouse keys.
+- Documentation updated to the native-PC-only direction: README, `ARCHITECTURE.md`, `BUILD_AND_EXPORT.md`,
+  `TESTING.md`, `CODING_STANDARDS.md`, `PERFORMANCE.md`, `ASSET_LICENSES.md`. v0.1.0 web measurements and browser
+  checks are retained as historical records.
+- GitHub repository `INDUSFALCON/OUTLAW` connected as `origin` and used as the project's remote.
+
 ## [0.1.0] - 2026-12-29
 
 First milestone: technical foundation (Milestone 01) and the core of the player controller (Milestone 02).
-The project is runnable from source, exports to Web and Windows Desktop, and is covered by automated checks.
+The project is runnable from source, exports to Web and Windows Desktop (the web export has since been retired; see
+Unreleased), and is covered by automated checks.
 
 ### Added
 
