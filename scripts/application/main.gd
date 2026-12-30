@@ -16,7 +16,7 @@ const DEFAULT_GAMEPLAY_KEY := "test_range"
 @onready var _world_root: Node3D = $WorldRoot
 @onready var _loading_screen: LoadingScreen = $LoadingScreen
 @onready var _main_menu: MainMenu = $MainMenu
-@onready var _hud: CanvasLayer = $HUD
+@onready var _hud: Hud = $HUD
 @onready var _pause_menu: PauseMenu = $PauseMenu
 @onready var _debug_overlay: DebugOverlay = $DebugOverlay
 

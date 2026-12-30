@@ -8,6 +8,9 @@ extends SceneTree
 const SUITE_PATHS := [
 	"res://tests/unit/test_player_state_machine.gd",
 	"res://tests/unit/test_game_manager.gd",
+	"res://tests/unit/test_vehicle_damage.gd",
+	"res://tests/unit/test_traffic_path_follower.gd",
+	"res://tests/unit/test_vehicle_exit.gd",
 ]
 
 

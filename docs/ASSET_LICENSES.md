@@ -1,9 +1,10 @@
 # Asset Licenses and Provenance
 
 Register of every asset that ships with, or is embedded into, a Project Outlaw build. The project uses **only original,
-project-owned assets** at v0.1.0. No third-party art, audio, fonts, models or textures have been imported, and nothing
-from existing games or franchises (including GTA, Watch Dogs or any other commercial series) is used. San Cordova is an
-original fictional setting.
+project-owned assets** at v0.2.0 (since v0.1.0). No third-party art, audio, fonts, models or textures have been
+imported, and nothing from existing games or franchises (including GTA, Watch Dogs or any other commercial series) is
+used. San Cordova is an original fictional setting, and the "Vantage S4" sedan is an original fictional vehicle name
+and design.
 
 > **Platform direction (2026-12-29): native PC (Windows x86_64) only.** The Windows Desktop build is the only supported
 > output. Web export files and the Node.js web server helper are legacy from the browser-first v0.1.0 milestone and are
@@ -11,7 +12,7 @@ original fictional setting.
 
 ## 1. Project assets (original work)
 
-All items below were created specifically for Project Outlaw during this milestone and are owned by the project. Until a
+All items below were created specifically for Project Outlaw and are owned by the project. Until a
 project-wide license is chosen, treat them as all-rights-reserved project property; record any future license decision
 in this file.
 
@@ -20,8 +21,10 @@ in this file.
 | Game icon | `icon.svg` (`icon.svg.import`) | Vector icon, 256x256 | Original, authored for this project (hand-written SVG: amber frontier star on desert-night slate) | Project-owned. Set as `application/config/icon`; embedded in the Windows export (and in legacy web exports) |
 | Ground grid shader | `assets/environment/materials/ground_grid.gdshader` | Spatial shader | Original, authored for this project | Project-owned. World-space grid used by the test range ground |
 | Test range blockout | `scripts/world/test_range.gd`, `scenes/world/test_range.tscn` | Procedural geometry + scene resources | Original, authored for this project | Project-owned. Boxes, colours, sky, environment and sun settings are generated/defined in project files; no external textures or meshes |
-| Placeholder player visual | `scenes/player/player.tscn` (`Visual` node, standard materials) | Engine primitive meshes (`CapsuleMesh`, `SphereMesh`, `BoxMesh`) and plain `StandardMaterial3D` colours | Original assembly, authored for this project | Project-owned. Built in the Godot editor from engine primitives; there is no imported model or texture |
-| UI layout and styling | `scenes/ui/*.tscn`, `scenes/application/main.tscn` | Engine `Control` nodes, `StyleBoxFlat` sub-resources, colour/size overrides | Original, authored for this project | Project-owned. No custom theme file or font files |
+| Placeholder player visual | `scenes/player/player.tscn` (`Visual` node, standard materials) | Engine primitive meshes (`CapsuleMesh`, `SphereMesh`, `BoxMesh`) and plain `StandardMaterial3D` colours | Original assembly, authored for this project | Project-owned. Built in the Godot editor from engine primitives; there is no imported model or texture. Hidden while the player is seated in a vehicle (v0.2.0) |
+| Placeholder sedan visual ("Vantage S4") | `scenes/vehicles/sedan.tscn` (`Body`, `WheelFL/FR/RL/RR` meshes, standard materials) | Engine primitive meshes (`BoxMesh`, `CylinderMesh`) and plain `StandardMaterial3D` colours, plus `BoxShape3D` / `SphereShape3D` collision shapes | Original assembly, authored for this project (v0.2.0) | Project-owned. Boxy placeholder body, pillars, bumpers, lights, mirrors and cylindrical wheels built from engine primitives; no imported model or texture. Not based on any real or fictional vehicle |
+| Vehicle tuning data ("Vantage S4") | `data/vehicles/sedan.tres` (`VehicleData` resource) | Hand-tuned numeric resource | Original, authored for this project (v0.2.0) | Project-owned. Handling, wheel/suspension, grip and durability values created and tuned for this prototype |
+| UI layout and styling | `scenes/ui/*.tscn`, `scenes/application/main.tscn` (`hud.tscn` extended in v0.2.0 with the vehicle panel and enter prompt) | Engine `Control` nodes, `StyleBoxFlat` sub-resources, colour/size overrides | Original, authored for this project | Project-owned. No custom theme file or font files |
 | Scripts and tests | `scripts/**/*.gd`, `tests/**/*.gd`, `tests/**/*.tscn` | GDScript / text scenes | Original, authored for this project | Project-owned |
 | Tooling | `tools/run_tests.ps1`, `tools/export_builds.ps1`, `tools/serve_web.mjs` (legacy web helper) | PowerShell / Node.js scripts | Original, authored for this project | Project-owned |
 | Documentation | `README.md`, `docs/*.md` | Markdown text | Original, authored for this project | Project-owned |
@@ -32,7 +35,7 @@ These are supplied by Godot 4.8-stable and are not stored in the repository, but
 
 | Component | Where it appears | License / terms | Action required |
 | --- | --- | --- | --- |
-| Godot Engine runtime and export templates | Embedded in `exports/windows/ProjectOutlaw.exe` (supported build). Legacy web builds (`exports/browser/`, retired) also contain the web runtime: `index.wasm`, `index.js`, `index.html` shell, audio worklets | Godot Engine is MIT-licensed. Export templates also bundle third-party components under their own licenses (see the Godot license page and the `COPYRIGHT.txt` / license information shipped with the engine) | Before distributing builds publicly, add the Godot Engine and third-party license notices to a credits/license screen or an accompanying file as required by the engine's license documentation. No credits screen exists yet at v0.1.0 |
+| Godot Engine runtime and export templates | Embedded in `exports/windows/ProjectOutlaw.exe` (supported build). Legacy web builds (`exports/browser/`, retired) also contain the web runtime: `index.wasm`, `index.js`, `index.html` shell, audio worklets | Godot Engine is MIT-licensed. Export templates also bundle third-party components under their own licenses (see the Godot license page and the `COPYRIGHT.txt` / license information shipped with the engine) | Before distributing builds publicly, add the Godot Engine and third-party license notices to a credits/license screen or an accompanying file as required by the engine's license documentation. No credits screen exists yet at v0.2.0 |
 | Default theme font and theme icons | Embedded inside the engine binary / export templates; used by all `Label`, `Button`, `PanelContainer` and other `Control` nodes | Part of the Godot engine's bundled content, covered by the engine's license notices | No font files are added to this repository. If the project later vendors a custom font, register it here with its license (for example SIL OFL 1.1) |
 | Default environment sky shader / `ProceduralSkyMaterial` | Referenced by `WorldEnvironment` in `test_range.tscn` | Part of the Godot engine (MIT) | None beyond engine notices |
 
@@ -68,5 +71,5 @@ No paid services, paid plugins, asset-store purchases or AI-generated media are 
 
 ## 5. Current third-party asset count
 
-Zero. The repository and both exported builds contain no third-party art, audio, font, model, texture, or code files
-beyond the Godot engine's own runtime content listed in section 2.
+Zero. The repository and the supported Windows build (as well as the legacy v0.1.0 web build) contain no third-party
+art, audio, font, model, texture, or code files beyond the Godot engine's own runtime content listed in section 2.

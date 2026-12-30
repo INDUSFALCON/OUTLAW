@@ -6,6 +6,10 @@ extends Node3D
 ## obstacle course never means hand-editing dozens of nodes. This is a test
 ## environment only: production districts will be authored scenes streamed by
 ## the world sector system.
+##
+## The traffic sedan in [code]test_range.tscn[/code] loops around an octagon on
+## the east side of the range (x 25..46, z -40..40), clear of the central test
+## corridor and the vehicle lanes so autopilot traffic never crosses them.
 
 ## Physics layer 1 ("world") from project.godot layer_names.
 const WORLD_LAYER := 1

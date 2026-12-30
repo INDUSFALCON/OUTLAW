@@ -62,29 +62,65 @@ func _run() -> void:
 	Input.action_release("jump")
 	await _snapshot("04_gameplay_moving_jump.png")
 	Input.action_release("move_forward")
-	await _wait_seconds(0.7)
+	await _wait_seconds(0.6)
 
-	# --- Debug overlay + performance sample ----------------------------------
-	await _tap_action("toggle_debug_overlay")
-	await _wait_seconds(1.5)
-	await _snapshot("05_gameplay_debug_overlay.png")
+	# --- Vehicle: interaction prompt, enter, drive ---------------------------
+	var player := get_tree().get_first_node_in_group("player") as PlayerController
+	var world_root: Node = _main.get_node("WorldRoot")
+	var world: Node = world_root.get_child(0)
+	var car := world.get_node("ParkedVehicle") as VehicleController
+	var hud := _main.get_node("HUD") as Hud
+	if player == null or car == null:
+		_fail("player or parked vehicle missing in the test range")
+		return
+	# Stand behind the parked car (the camera faces -Z by default).
+	player.global_position = Vector3(-5.0, 0.2, 13.4)
+	player.velocity = Vector3.ZERO
+	await _wait_seconds(0.8)
+	if not hud.is_enter_prompt_visible():
+		_fail("enter prompt did not appear next to the parked car")
+	await _snapshot("05_vehicle_prompt.png")
+
+	await _tap_action("interact")
+	await _wait_seconds(0.8)
+	if not player.is_driving():
+		_fail("interact did not enter the parked car")
+		return
+	Input.action_press("move_forward")
+	await _wait_seconds(2.2)
+	await _snapshot("06_vehicle_driving.png")
 	_collect_perf()
 
-	# --- Pause menu ----------------------------------------------------------
+	# --- Debug overlay while driving -----------------------------------------
+	Input.action_release("move_forward")
+	await _tap_action("toggle_debug_overlay")
+	await _wait_seconds(0.6)
+	await _snapshot("07_vehicle_debug_overlay.png")
+
+	# --- Pause while driving -------------------------------------------------
 	await _tap_action("toggle_debug_overlay")
 	await _tap_action("pause")
-	await _wait_seconds(0.4)
+	await _wait_seconds(0.35)
 	if GameManager.state == GameManager.State.PAUSED:
-		await _snapshot("06_pause_menu.png")
+		await _snapshot("08_pause_menu.png")
 	else:
-		_fail("pause input did not pause the game")
+		_fail("pause input did not pause the game while driving")
 	await _tap_action("pause")
-	await _wait_seconds(0.3)
+	await _wait_seconds(0.25)
+
+	# --- Crash into the far wall and show the wrecked vehicle HUD ------------
+	Input.action_press("move_forward")
+	var wrecked := await _wait_for_wreck(car, 14000)
+	Input.action_release("move_forward")
+	if not wrecked:
+		_fail("vehicle did not wreck on the far wall impact")
+	await _wait_seconds(1.0)
+	await _snapshot("09_vehicle_wrecked.png")
 
 	# --- Back to menu --------------------------------------------------------
 	_main.call("_return_to_main_menu")
 	await _wait_seconds(0.5)
-	await _snapshot("07_main_menu_after_session.png")
+	await _snapshot("10_main_menu_after_session.png")
 	print("CAPTURE done shots=%d" % _shots.size())
 
 
@@ -145,6 +181,15 @@ func _snapshot(file_name: String) -> void:
 		return
 	_shots.append(file_name)
 	print("CAPTURE shot %s %dx%d" % [file_name, image.get_width(), image.get_height()])
+
+
+func _wait_for_wreck(vehicle: VehicleController, timeout_msec: int) -> bool:
+	var deadline: int = Time.get_ticks_msec() + timeout_msec
+	while Time.get_ticks_msec() < deadline:
+		if vehicle.is_wrecked():
+			return true
+		await get_tree().process_frame
+	return vehicle.is_wrecked()
 
 
 func _wait_for_state(target: int, timeout_msec: int) -> bool:

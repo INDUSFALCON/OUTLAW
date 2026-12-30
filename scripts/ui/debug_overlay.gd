@@ -67,6 +67,22 @@ func _refresh() -> void:
 		lines.append("Position       %.1f, %.1f, %.1f" % [position.x, position.y, position.z])
 		lines.append("On floor       %s" % ("yes" if player.is_on_floor() else "no"))
 
+		var vehicle := player.get_vehicle()
+		if vehicle != null:
+			lines.append("")
+			lines.append("VEHICLE  %s" % vehicle.get_display_name())
+			lines.append("Speed          %.1f km/h  (%s)" % [vehicle.get_speed_kmh(), vehicle.get_gear()])
+			lines.append("Engine         %.0f%%   Body %.0f%%" % [
+				vehicle.get_engine_health(), vehicle.get_body_health(),
+			])
+			lines.append("Status         %s" % vehicle.get_status_text())
+			lines.append("Wheels         %d/%d in contact" % [
+				vehicle.get_wheels_in_contact(), vehicle.get_wheel_count(),
+			])
+			lines.append("Steer          %.2f rad   Handbrake %s" % [
+				vehicle.get_wheel_steer_angle(), "yes" if vehicle.is_handbrake_active() else "no",
+			])
+
 	_label.text = "\n".join(lines)
 
 

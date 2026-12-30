@@ -48,7 +48,7 @@ Main scene: `res://scenes/application/main.tscn`.
 | Architecture | `x86_64` | Standard 64-bit Windows desktop target |
 | `binary_format/embed_pck` | `true` | PCK is embedded in the executable (one ~100 MB file) |
 | `texture_format/s3tc_bptc` | `true` | Matches project import settings |
-| `application/*` | Product name, version `0.1.0`, description | Shown in file properties / Windows |
+| `application/*` | Product name, version `0.2.0` (FileVersion `0.2.0.0`), description `Project Outlaw - native PC co-op open-world prototype` | Shown in file properties / Windows |
 | `debug/export_console_wrapper` | `1` | Console wrapper allowed for debugging output |
 | Code signing | disabled | Not configured; local prototype builds only |
 
@@ -148,9 +148,11 @@ Run `exports\windows\ProjectOutlaw.exe` directly (double-click or from a shell).
 window and has the PCK embedded. It is built with code signing disabled, so Windows SmartScreen may warn about an
 unknown publisher on other machines. The build targets 64-bit Windows and the Compatibility (OpenGL 3.3 class) renderer.
 
-Build size (release, v0.1.0): `ProjectOutlaw.exe` is 104,520,424 bytes (~99.7 MiB), PCK embedded. The export log lists
-8 scenes, 10 scripts, 1 shader and 1 icon (plus Godot's remap/index entries); tests, docs, artifacts and tools are
-excluded.
+Build size (release, v0.2.0): `ProjectOutlaw.exe` is **104,577,864 bytes (~99.7 MiB)**, PCK embedded, with Windows file
+properties FileVersion 0.2.0.0 / ProductVersion 0.2.0. The export log lists 9 scenes, 17 scripts, 1 shader, 1 vehicle
+data resource (`data/vehicles/sedan.tres`) and 1 icon (plus Godot's remap/index entries); tests, docs, artifacts and
+tools are excluded. For comparison, the v0.1.0 release build was 104,520,424 bytes (8 scenes, 10 scripts, 1 shader,
+1 icon).
 
 ### 6.2 Web (legacy, unmaintained)
 
@@ -162,15 +164,19 @@ historical record.
 ## 7. Verification status
 
 History: v0.1.0 was built and verified while the project was still browser-first; the platform direction changed to
-native PC only on 2026-12-29. The table separates what was verified then from what is maintained now.
+native PC only on 2026-12-29. v0.2.0 (2026-12-30) adds the vehicle prototype on top of the native-only Windows build.
+The table separates what was verified for v0.2.0, what was verified earlier, and what has not been run.
 
 | Check | When | Result |
 | --- | --- | --- |
+| `tools/run_tests.ps1 -WithVisualCapture` | v0.2.0, 2026-12-30 | Pass, exit 0: 57 unit tests (0 failed), 176 integration checks (0 failed), 10 capture PNGs + `perf_native.json` |
+| `tools/export_builds.ps1` default target (`windows`, release) | v0.2.0, 2026-12-30 | Pass, exit 0: `exports/windows/ProjectOutlaw.exe` rebuilt, 104,577,864 bytes (~99.7 MiB), FileVersion 0.2.0.0 / ProductVersion 0.2.0 |
+| Windows release executable — launch and gameplay load | v0.2.0, 2026-12-30 | Launched `exports/windows/ProjectOutlaw.exe`; window title "Project Outlaw", responding; main menu rendered with `BUILD 0.2.0 ... PLAYER + VEHICLE PROTOTYPE`; **PLAY — TEST RANGE** clicked with the mouse; the Test Range loaded with the HUD (`TEST RANGE`, Milestone 03 subtitle), on-foot controls, parked Vantage S4 beside the player and the `v0.2.0` footer; process closed. Driving inside the exported exe was not exercised by a human |
 | `tools/run_tests.ps1` (unit + integration) | v0.1.0, re-run 2026-12-29 | Pass: 12 unit tests, 48 integration checks |
-| `tools/export_builds.ps1` default target (`windows`, release) | After the direction change, 2026-12-29 | Pass: `exports/windows/ProjectOutlaw.exe` rebuilt, ~99.7 MiB, exit 0 |
+| `tools/export_builds.ps1` default target (`windows`, release) | v0.1.0, after the direction change 2026-12-29 | Pass: `exports/windows/ProjectOutlaw.exe` rebuilt, 104,520,424 bytes (~99.7 MiB), exit 0 |
 | Windows release executable launched and played | v0.1.0, relaunched after rebuild 2026-12-29 | Menu rendered; Enter loaded the Test Range with HUD and player; rebuilt exe launched with window title "Project Outlaw"; process closed |
-| `tools/export_builds.ps1 -Mode debug -Target windows` | v0.1.0 | Pass: `exports/debug/windows/ProjectOutlaw.exe` + console wrapper (~94.1 MiB); not launched; deleted afterwards |
-| Release exports for both presets (`-Target all`) and debug Web export | v0.1.0, before the direction change | Pass: Web ~30.9 MB (release) / ~31.1 MB (debug, deleted), Windows ~99.7 MiB |
+| `tools/export_builds.ps1 -Mode debug -Target windows` | v0.1.0 | Pass: `exports/debug/windows/ProjectOutlaw.exe` + console wrapper (~94.1 MiB); not launched; deleted afterwards (not rebuilt for v0.2.0) |
+| Release exports for both presets (`-Target all`) and debug Web export | v0.1.0, before the direction change | Pass: Web ~30.9 MB (release) / ~31.1 MB (debug, deleted), Windows ~99.7 MiB. The v0.2.0 vehicle code has not been exported or tested for web |
 | Web build played in a Chromium-based browser | v0.1.0, before the direction change | Worked for menu, loading, gameplay, keyboard movement, overlay, pause/resume; pointer lock and mouse-look were never verified in a top-level browser and are no longer pursued |
 
 ## 8. Troubleshooting

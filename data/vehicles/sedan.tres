@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="VehicleData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_data.gd" id="1_data"]
+
+[resource]
+script = ExtResource("1_data")
+vehicle_id = &"sedan"
+display_name = "Vantage S4"
+mass = 1200.0
+max_speed = 32.0
+reverse_speed = 8.0
+acceleration = 7.2
+reverse_acceleration = 4.5
+engine_falloff_exponent = 2.0
+braking = 42.0
+handbrake_braking = 64.0
+engine_braking = 2.0
+parking_brake = 40.0
+center_of_mass = Vector3(0, 0.32, 0)
+linear_damp = 0.02
+angular_damp = 0.2
+max_steer_angle = 0.52
+steering_rate = 3.2
+steering_falloff_speed = 9.0
+steering_falloff_exponent = 2.0
+min_steer_factor = 0.05
+wheel_radius = 0.36
+wheel_rest_length = 0.12
+suspension_travel = 0.18
+suspension_stiffness = 40.0
+suspension_max_force = 6000.0
+damping_compression = 0.5
+damping_relaxation = 0.9
+front_grip = 2.8
+rear_grip = 3.0
+handbrake_rear_grip = 0.45
+wheel_roll_influence = 0.1
+engine_health_max = 100.0
+body_health_max = 100.0
+impact_threshold = 5.5
+body_damage_scale = 5.5
+engine_damage_scale = 9.0
+frontal_body_bonus = 0.5

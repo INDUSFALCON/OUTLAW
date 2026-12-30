@@ -1,10 +1,12 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="1_hud"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_info"]
-content_margin_left = 22.0
-content_margin_top = 16.0
-content_margin_right = 22.0
-content_margin_bottom = 16.0
+content_margin_left = 24.0
+content_margin_top = 18.0
+content_margin_right = 24.0
+content_margin_bottom = 18.0
 bg_color = Color(0.03, 0.045, 0.07, 0.66)
 border_width_left = 4
 border_color = Color(0.94902, 0.639216, 0.227451, 1)
@@ -27,9 +29,58 @@ corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_prompt"]
+content_margin_left = 28.0
+content_margin_top = 12.0
+content_margin_right = 28.0
+content_margin_bottom = 12.0
+bg_color = Color(0.03, 0.045, 0.07, 0.82)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.94902, 0.639216, 0.227451, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_vehicle"]
+content_margin_left = 24.0
+content_margin_top = 18.0
+content_margin_right = 24.0
+content_margin_bottom = 18.0
+bg_color = Color(0.03, 0.045, 0.07, 0.72)
+border_width_right = 4
+border_color = Color(0.94902, 0.639216, 0.227451, 1)
+corner_radius_top_left = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar_bg"]
+bg_color = Color(0.09, 0.12, 0.16, 0.95)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar_engine"]
+bg_color = Color(0.94902, 0.639216, 0.227451, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar_body"]
+bg_color = Color(0.360784, 0.694118, 0.85098, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
 [node name="HUD" type="CanvasLayer"]
 visible = false
 layer = 5
+script = ExtResource("1_hud")
 
 [node name="Root" type="Control" parent="."]
 anchor_right = 1.0
@@ -39,10 +90,10 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="InfoPanel" type="PanelContainer" parent="Root"]
-offset_left = 40.0
-offset_top = 36.0
-offset_right = 470.0
-offset_bottom = 190.0
+offset_left = 48.0
+offset_top = 44.0
+offset_right = 600.0
+offset_bottom = 212.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_info")
 
@@ -63,15 +114,15 @@ text = "San Cordova · blockout training ground"
 [node name="ObjectiveLabel" type="Label" parent="Root/InfoPanel/InfoBox"]
 theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
 theme_override_font_sizes/font_size = 18
-text = "Milestone 02 — movement and camera validation"
+text = "Milestone 03 — driving, traffic and vehicle damage"
 
 [node name="ControlsPanel" type="PanelContainer" parent="Root"]
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_left = 40.0
-offset_top = -280.0
-offset_right = 400.0
-offset_bottom = -36.0
+offset_left = 48.0
+offset_top = -330.0
+offset_right = 470.0
+offset_bottom = -44.0
 grow_vertical = 0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_controls")
@@ -83,7 +134,7 @@ theme_override_constants/separation = 2
 [node name="ControlsTitle" type="Label" parent="Root/ControlsPanel/ControlsBox"]
 theme_override_colors/font_color = Color(0.94902, 0.639216, 0.227451, 1)
 theme_override_font_sizes/font_size = 18
-text = "CONTROLS"
+text = "CONTROLS  —  ON FOOT"
 
 [node name="MoveLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
 theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
@@ -100,10 +151,33 @@ theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
 theme_override_font_sizes/font_size = 19
 text = "Space  —  Jump"
 
+[node name="ThrottleLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
+visible = false
+theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
+theme_override_font_sizes/font_size = 19
+text = "W / S  —  Throttle / Brake + reverse"
+
+[node name="HandbrakeLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
+visible = false
+theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
+theme_override_font_sizes/font_size = 19
+text = "A / D  —  Steer     Space  —  Handbrake"
+
+[node name="ResetLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
+visible = false
+theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
+theme_override_font_sizes/font_size = 19
+text = "R  —  Reset upright"
+
 [node name="LookLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
 theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
 theme_override_font_sizes/font_size = 19
 text = "Mouse / right stick  —  Camera"
+
+[node name="InteractLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
+theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
+theme_override_font_sizes/font_size = 19
+text = "E  —  Interact / enter vehicle"
 
 [node name="DebugLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
 theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
@@ -115,19 +189,175 @@ theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
 theme_override_font_sizes/font_size = 19
 text = "Esc / P  —  Pause"
 
+[node name="EnterPrompt" type="PanelContainer" parent="Root"]
+visible = false
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -280.0
+offset_top = -182.0
+offset_right = 280.0
+offset_bottom = -114.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_prompt")
+
+[node name="EnterLabel" type="Label" parent="Root/EnterPrompt"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 27
+text = "[E]  Enter Vantage S4"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="VehiclePanel" type="PanelContainer" parent="Root"]
+visible = false
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -560.0
+offset_top = 44.0
+offset_right = -48.0
+offset_bottom = 376.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_vehicle")
+
+[node name="VehicleBox" type="VBoxContainer" parent="Root/VehiclePanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="VehicleName" type="Label" parent="Root/VehiclePanel/VehicleBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94902, 0.639216, 0.227451, 1)
+theme_override_font_sizes/font_size = 24
+text = "VANTAGE S4"
+
+[node name="SpeedRow" type="HBoxContainer" parent="Root/VehiclePanel/VehicleBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 16
+
+[node name="SpeedLabel" type="Label" parent="Root/VehiclePanel/VehicleBox/SpeedRow"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 62
+text = "0"
+
+[node name="SpeedSide" type="VBoxContainer" parent="Root/VehiclePanel/VehicleBox/SpeedRow"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="GearLabel" type="Label" parent="Root/VehiclePanel/VehicleBox/SpeedRow/SpeedSide"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94902, 0.639216, 0.227451, 1)
+theme_override_font_sizes/font_size = 25
+text = "GEAR  N"
+
+[node name="UnitLabel" type="Label" parent="Root/VehiclePanel/VehicleBox/SpeedRow/SpeedSide"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 17
+text = "KM/H"
+
+[node name="EngineRow" type="HBoxContainer" parent="Root/VehiclePanel/VehicleBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="EngineTitle" type="Label" parent="Root/VehiclePanel/VehicleBox/EngineRow"]
+custom_minimum_size = Vector2(86, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 17
+text = "ENGINE"
+
+[node name="EngineBar" type="ProgressBar" parent="Root/VehiclePanel/VehicleBox/EngineRow"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_bar_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_bar_engine")
+value = 100.0
+show_percentage = false
+
+[node name="EngineValue" type="Label" parent="Root/VehiclePanel/VehicleBox/EngineRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.9, 0.92, 0.95, 1)
+theme_override_font_sizes/font_size = 19
+text = "100%"
+horizontal_alignment = 2
+
+[node name="BodyRow" type="HBoxContainer" parent="Root/VehiclePanel/VehicleBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="BodyTitle" type="Label" parent="Root/VehiclePanel/VehicleBox/BodyRow"]
+custom_minimum_size = Vector2(86, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 17
+text = "BODY"
+
+[node name="BodyBar" type="ProgressBar" parent="Root/VehiclePanel/VehicleBox/BodyRow"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_bar_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_bar_body")
+value = 100.0
+show_percentage = false
+
+[node name="BodyValue" type="Label" parent="Root/VehiclePanel/VehicleBox/BodyRow"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.9, 0.92, 0.95, 1)
+theme_override_font_sizes/font_size = 19
+text = "100%"
+horizontal_alignment = 2
+
+[node name="StatusRow" type="HBoxContainer" parent="Root/VehiclePanel/VehicleBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="StatusTitle" type="Label" parent="Root/VehiclePanel/VehicleBox/StatusRow"]
+custom_minimum_size = Vector2(86, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 17
+text = "STATUS"
+
+[node name="StatusLabel" type="Label" parent="Root/VehiclePanel/VehicleBox/StatusRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.86, 0.62, 1)
+theme_override_font_sizes/font_size = 20
+text = "DRIVABLE"
+
 [node name="BuildTag" type="Label" parent="Root"]
 anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -560.0
-offset_top = -62.0
-offset_right = -36.0
-offset_bottom = -30.0
+offset_left = -660.0
+offset_top = -70.0
+offset_right = -44.0
+offset_bottom = -38.0
 grow_horizontal = 0
 grow_vertical = 0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.55, 0.62, 0.7, 0.8)
 theme_override_font_sizes/font_size = 18
-text = "v0.1.0 · FOUNDATION + PLAYER CONTROLLER"
+text = "v0.2.0 · PLAYER + VEHICLE PROTOTYPE"
 horizontal_alignment = 2

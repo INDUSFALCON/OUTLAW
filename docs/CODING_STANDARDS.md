@@ -20,7 +20,7 @@ exists today; follow them for new work.
 | Kind | Convention | Examples |
 | --- | --- | --- |
 | GDScript / scene files | `snake_case` | `player_controller.gd`, `test_range.tscn`, `ground_grid.gdshader` |
-| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `MainMenu`, `DebugOverlay` |
+| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud` |
 | Autoload singletons | `PascalCase` global name, script has no `class_name` | `GameManager`, `EventBus` |
 | Scene tree nodes | `PascalCase`, descriptive | `WorldRoot`, `CameraPivot`, `PlayButton` |
 | Functions, variables, signals | `snake_case`; signals name a past event or a request | `state_changed`, `play_pressed`, `_build_environment` |
@@ -29,7 +29,9 @@ exists today; follow them for new work.
 | Folders | domain folders as laid out in the GDD/TDD repository structure | `scripts/player/`, `scenes/ui/`, `tests/unit/` |
 
 One script has one main responsibility. Put pure logic in its own `RefCounted` class when it can be tested without the
-scene tree (see `player_state_machine.gd`).
+scene tree (see `player_state_machine.gd`, `vehicle_damage.gd`, `vehicle_exit.gd`, `traffic_path_follower.gd`). Vehicle
+tuning belongs in a `VehicleData` resource (`data/vehicles/*.tres`), not in script constants, so new vehicles are data
+plus a scene.
 
 ## 3. GDScript style
 
@@ -65,6 +67,15 @@ scene tree (see `player_state_machine.gd`).
   necessary (for example `export_presets.cfg`), but keep them minimal, review the diff, and run the automated checks.
 - Generate repetitive blockout geometry from data tables in code (see `test_range.gd`) instead of hand-placing dozens
   of near-identical nodes. Production content will be authored scenes.
+- **Rigid bodies (`VehicleBody3D`, `RigidBody3D`):** never teleport one by writing `global_transform` from input
+  handling, `_process` or a test coroutine; the physics server reverts it. Queue a teleport and apply it inside
+  `_integrate_forces()` through the body state (see `VehicleController.reset_upright()`).
+- **`CharacterBody3D` collision after teleport:** after moving a character body, leave its collision shape disabled
+  for a physics tick or two before re-enabling it (see the two-tick post-exit delay in `PlayerController`); enabling it
+  in the same frame registers the shape at the old position.
+- **`VehicleWheel3D` commands:** per-wheel `engine_force`, `brake`, `steering` and wheel friction follow Godot's
+  native conventions (positive `engine_force` pushes toward +Z, positive `steering` turns left, a wheel ignores its
+  brake while it has engine force). Convert from gameplay conventions in one place (`VehicleController._drive()`).
 
 ## 5. Autoloads and events
 
@@ -116,6 +127,9 @@ scene tree (see `player_state_machine.gd`).
 
 - Pure logic (state machines, rules, data transforms) belongs in `RefCounted` classes covered by unit tests in
   `tests/unit/`. Register new suites in `tests/test_runner.gd`.
+- Vehicle and other physics behaviour is unit-tested through its pure pieces (`VehicleDamage`, `TrafficPathFollower`,
+  `VehicleExit`) and integration-tested through the real scene (`VehicleController`, `PlayerController`, `Hud`). Avoid
+  asserting exact tuned speeds in unit tests; integration checks record observed telemetry with INFO lines.
 - User-visible flow changes extend `tests/integration/smoke_flow.gd` with `_check()` steps.
 - Use `_wait_until()` (simulation frames) for physics-dependent conditions and `_wait_until_real()` (wall clock) for
   anything involving worker threads.
