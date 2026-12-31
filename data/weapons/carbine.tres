@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/weapon_data.gd" id="1_weapon"]
+
+[resource]
+script = ExtResource("1_weapon")
+weapon_id = &"carbine"
+display_name = "Cougar AR"
+category = "carbine"
+damage = 17.0
+pellets = 1
+max_range = 80.0
+falloff_start = 30.0
+falloff_end = 65.0
+min_damage_ratio = 0.6
+spread_degrees = 1.1
+fire_rate = 9.0
+automatic = true
+magazine_size = 30
+starting_reserve = 90
+max_reserve = 90
+reload_time = 1.9
+recoil_pitch_degrees = 0.55
+recoil_yaw_degrees = 0.3

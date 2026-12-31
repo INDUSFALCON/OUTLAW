@@ -1,6 +1,7 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/hud.gd" id="1_hud"]
+[ext_resource type="Script" path="res://scripts/ui/crosshair.gd" id="2_crosshair"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_info"]
 content_margin_left = 24.0
@@ -77,6 +78,13 @@ corner_radius_top_right = 3
 corner_radius_bottom_right = 3
 corner_radius_bottom_left = 3
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar_health"]
+bg_color = Color(0.419608, 0.803922, 0.52549, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
 [node name="HUD" type="CanvasLayer"]
 visible = false
 layer = 5
@@ -114,13 +122,13 @@ text = "San Cordova · blockout training ground"
 [node name="ObjectiveLabel" type="Label" parent="Root/InfoPanel/InfoBox"]
 theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
 theme_override_font_sizes/font_size = 18
-text = "Milestone 03 — driving, traffic and vehicle damage"
+text = "Milestone 04 — combat encounter (west yard)"
 
 [node name="ControlsPanel" type="PanelContainer" parent="Root"]
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 48.0
-offset_top = -330.0
+offset_top = -398.0
 offset_right = 470.0
 offset_bottom = -44.0
 grow_vertical = 0
@@ -168,6 +176,16 @@ visible = false
 theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
 theme_override_font_sizes/font_size = 19
 text = "R  —  Reset upright"
+
+[node name="CombatAimLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
+theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
+theme_override_font_sizes/font_size = 19
+text = "RMB  —  Aim       LMB  —  Fire"
+
+[node name="CombatReloadLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
+theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
+theme_override_font_sizes/font_size = 19
+text = "R  —  Reload     Q / Wheel  —  Switch weapon"
 
 [node name="LookLabel" type="Label" parent="Root/ControlsPanel/ControlsBox"]
 theme_override_colors/font_color = Color(0.86, 0.89, 0.93, 1)
@@ -345,6 +363,143 @@ theme_override_colors/font_color = Color(0.58, 0.86, 0.62, 1)
 theme_override_font_sizes/font_size = 20
 text = "DRIVABLE"
 
+[node name="Crosshair" type="Control" parent="Root"]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -56.0
+offset_top = -56.0
+offset_right = 56.0
+offset_bottom = 56.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_crosshair")
+
+[node name="WeaponPanel" type="PanelContainer" parent="Root"]
+visible = false
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -500.0
+offset_top = 44.0
+offset_right = -48.0
+offset_bottom = 268.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_vehicle")
+
+[node name="WeaponBox" type="VBoxContainer" parent="Root/WeaponPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="WeaponHeader" type="HBoxContainer" parent="Root/WeaponPanel/WeaponBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="WeaponName" type="Label" parent="Root/WeaponPanel/WeaponBox/WeaponHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.94902, 0.639216, 0.227451, 1)
+theme_override_font_sizes/font_size = 24
+text = "VANGUARD P9"
+
+[node name="WeaponCategory" type="Label" parent="Root/WeaponPanel/WeaponBox/WeaponHeader"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 16
+text = "HANDGUN"
+horizontal_alignment = 2
+
+[node name="AmmoRow" type="HBoxContainer" parent="Root/WeaponPanel/WeaponBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="MagazineLabel" type="Label" parent="Root/WeaponPanel/WeaponBox/AmmoRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 54
+text = "12"
+
+[node name="ReserveLabel" type="Label" parent="Root/WeaponPanel/WeaponBox/AmmoRow"]
+layout_mode = 2
+size_flags_vertical = 8
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 26
+text = "/ 48"
+
+[node name="WeaponStatusLabel" type="Label" parent="Root/WeaponPanel/WeaponBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.86, 0.62, 1)
+theme_override_font_sizes/font_size = 18
+text = "READY"
+
+[node name="EncounterLabel" type="Label" parent="Root/WeaponPanel/WeaponBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 16
+text = "WEST YARD  ·  DORMANT"
+
+[node name="HealthPanel" type="PanelContainer" parent="Root"]
+visible = false
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -420.0
+offset_top = -250.0
+offset_right = -48.0
+offset_bottom = -82.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_vehicle")
+
+[node name="HealthBox" type="VBoxContainer" parent="Root/HealthPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="HealthTitle" type="Label" parent="Root/HealthPanel/HealthBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.66, 0.74, 1)
+theme_override_font_sizes/font_size = 15
+text = "VITALS"
+
+[node name="HealthRow" type="HBoxContainer" parent="Root/HealthPanel/HealthBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="HealthBar" type="ProgressBar" parent="Root/HealthPanel/HealthBox/HealthRow"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_bar_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_bar_health")
+value = 100.0
+show_percentage = false
+
+[node name="HealthValue" type="Label" parent="Root/HealthPanel/HealthBox/HealthRow"]
+custom_minimum_size = Vector2(112, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "100 / 100"
+horizontal_alignment = 2
+
+[node name="HealthStateLabel" type="Label" parent="Root/HealthPanel/HealthBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.86, 0.62, 1)
+theme_override_font_sizes/font_size = 17
+text = "STABLE"
+
 [node name="BuildTag" type="Label" parent="Root"]
 anchor_left = 1.0
 anchor_top = 1.0
@@ -359,5 +514,5 @@ grow_vertical = 0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.55, 0.62, 0.7, 0.8)
 theme_override_font_sizes/font_size = 18
-text = "v0.2.0 · PLAYER + VEHICLE PROTOTYPE"
+text = "v0.3.0 · COMBAT PROTOTYPE"
 horizontal_alignment = 2

@@ -16,7 +16,7 @@ func _ready() -> void:
 	# Browsers cannot close the tab on request; hide the option there.
 	_quit_button.visible = not GameManager.is_web
 	var version: String = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
-	_version_label.text = "BUILD %s   ·   GODOT %s   ·   PLAYER + VEHICLE PROTOTYPE" % [
+	_version_label.text = "BUILD %s   ·   GODOT %s   ·   PLAYER + VEHICLE + COMBAT PROTOTYPE" % [
 		version, Engine.get_version_info()["string"]
 	]
 

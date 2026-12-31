@@ -117,11 +117,64 @@ func _run() -> void:
 	await _wait_seconds(1.0)
 	await _snapshot("09_vehicle_wrecked.png")
 
+	# --- Combat: exit the wreck, defend the west yard gateway ----------------
+	var encounter := get_tree().get_first_node_in_group("combat_encounter") as CombatEncounter
+	if encounter == null or encounter.get_enemies().is_empty():
+		_fail("combat encounter or guards missing in the test range")
+	else:
+		await _tap_action("interact")
+		await _wait_seconds(0.8)
+		if player.is_driving():
+			_fail("could not exit the wrecked car before the combat capture")
+		await _run_combat_capture(player, hud, encounter)
+
 	# --- Back to menu --------------------------------------------------------
 	_main.call("_return_to_main_menu")
 	await _wait_seconds(0.5)
-	await _snapshot("10_main_menu_after_session.png")
+	await _snapshot("13_main_menu_after_session.png")
 	print("CAPTURE done shots=%d" % _shots.size())
+
+
+func _run_combat_capture(player: PlayerController, hud: Hud, encounter: CombatEncounter) -> void:
+	var combat := player.get_combat()
+	var guards: Array[EnemyController] = encounter.get_enemies()
+	if combat == null:
+		_fail("player has no combat component")
+		return
+	# Gateway spot with a clear line to the guards.
+	player.global_position = Vector3(-23.0, 0.15, 14.0)
+	player.velocity = Vector3.ZERO
+	await _wait_seconds(0.25)
+	var guard_a := guards[0]
+	var aim_point := guard_a.global_position + Vector3(0.0, 1.1, 0.0)
+	player.look_at_point(aim_point)
+
+	Input.action_press("aim")
+	await _wait_seconds(0.45)
+	player.look_at_point(aim_point)
+	await _wait_seconds(0.12)
+	await _snapshot("10_combat_aiming.png")
+
+	# Fire one aimed round; the snapshot lands while the tracer and hit marker live.
+	Input.action_press("shoot")
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	Input.action_release("shoot")
+	await _snapshot("11_combat_firing.png")
+	Input.action_release("aim")
+
+	# Stage the end of the encounter: defeat every remaining guard.
+	for guard: EnemyController in guards:
+		if not guard.is_dead():
+			guard.apply_damage(999.0, player.global_position)
+	await _wait_seconds(0.1)
+	player.look_at_point(guards[0].global_position + Vector3(0.0, 0.4, 0.0))
+	await _wait_seconds(0.35)
+	hud.refresh()
+	if hud.get_encounter_text().contains("CLEARED"):
+		await _snapshot("12_combat_cleared.png")
+	else:
+		_fail("encounter did not read CLEARED after the staged defeat (%s)" % hud.get_encounter_text())
 
 
 func _collect_perf() -> void:

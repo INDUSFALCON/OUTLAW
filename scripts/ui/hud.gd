@@ -1,18 +1,21 @@
 class_name Hud
 extends CanvasLayer
-## In-gameplay HUD (top-left location panel, bottom-left controls, bottom-centre
-## enter prompt and top-right vehicle panel).
+## In-gameplay HUD: location panel (top-left), controls (bottom-left), enter
+## prompt (bottom-centre), vehicle panel (top-right, driving) and weapon/health
+## panels plus the aiming crosshair (on foot).
 ##
 ## The HUD is a read-only view: it polls the player group at 10 Hz and never
-## changes gameplay state. While on foot it shows movement controls and, when
-## an enterable vehicle is in range, an "[E] Enter ..." prompt. While driving it
-## swaps the control list and shows speed, gear, engine/body health bars and
-## the vehicle status.
+## changes gameplay state. While on foot it shows movement and combat controls,
+## health, the current weapon's ammo/status, the combat-encounter status and,
+## when an enterable vehicle is in range, an "[E] Enter ..." prompt. While
+## driving it swaps the control list, hides the combat widgets and shows speed,
+## gear, engine/body health bars and the vehicle status.
 
 const REFRESH_INTERVAL := 0.1
 
 const ACCENT_COLOR := Color(0.94902, 0.639216, 0.227451, 1.0)
 const TEXT_COLOR := Color(0.86, 0.89, 0.93, 1.0)
+const BRIGHT_COLOR := Color(0.95, 0.97, 1.0, 1.0)
 const MUTED_COLOR := Color(0.6, 0.66, 0.74, 1.0)
 const OK_COLOR := Color(0.58, 0.86, 0.62, 1.0)
 const WARN_COLOR := Color(1.0, 0.72, 0.32, 1.0)
@@ -25,6 +28,8 @@ const DANGER_COLOR := Color(1.0, 0.42, 0.36, 1.0)
 @onready var _throttle_label: Label = $Root/ControlsPanel/ControlsBox/ThrottleLabel
 @onready var _handbrake_label: Label = $Root/ControlsPanel/ControlsBox/HandbrakeLabel
 @onready var _reset_label: Label = $Root/ControlsPanel/ControlsBox/ResetLabel
+@onready var _combat_aim_label: Label = $Root/ControlsPanel/ControlsBox/CombatAimLabel
+@onready var _combat_reload_label: Label = $Root/ControlsPanel/ControlsBox/CombatReloadLabel
 @onready var _look_label: Label = $Root/ControlsPanel/ControlsBox/LookLabel
 @onready var _interact_label: Label = $Root/ControlsPanel/ControlsBox/InteractLabel
 @onready var _debug_label: Label = $Root/ControlsPanel/ControlsBox/DebugLabel
@@ -40,6 +45,18 @@ const DANGER_COLOR := Color(1.0, 0.42, 0.36, 1.0)
 @onready var _body_bar: ProgressBar = $Root/VehiclePanel/VehicleBox/BodyRow/BodyBar
 @onready var _body_value: Label = $Root/VehiclePanel/VehicleBox/BodyRow/BodyValue
 @onready var _status_label: Label = $Root/VehiclePanel/VehicleBox/StatusRow/StatusLabel
+@onready var _crosshair: Crosshair = $Root/Crosshair
+@onready var _weapon_panel: PanelContainer = $Root/WeaponPanel
+@onready var _weapon_name: Label = $Root/WeaponPanel/WeaponBox/WeaponHeader/WeaponName
+@onready var _weapon_category: Label = $Root/WeaponPanel/WeaponBox/WeaponHeader/WeaponCategory
+@onready var _magazine_label: Label = $Root/WeaponPanel/WeaponBox/AmmoRow/MagazineLabel
+@onready var _reserve_label: Label = $Root/WeaponPanel/WeaponBox/AmmoRow/ReserveLabel
+@onready var _weapon_status_label: Label = $Root/WeaponPanel/WeaponBox/WeaponStatusLabel
+@onready var _encounter_label: Label = $Root/WeaponPanel/WeaponBox/EncounterLabel
+@onready var _health_panel: PanelContainer = $Root/HealthPanel
+@onready var _health_bar: ProgressBar = $Root/HealthPanel/HealthBox/HealthRow/HealthBar
+@onready var _health_value: Label = $Root/HealthPanel/HealthBox/HealthRow/HealthValue
+@onready var _health_state_label: Label = $Root/HealthPanel/HealthBox/HealthStateLabel
 
 var _refresh_timer: float = 0.0
 var _mode: String = ""
@@ -48,6 +65,17 @@ var _displayed_gear: String = "N"
 var _displayed_status: String = ""
 var _displayed_vehicle_name: String = ""
 var _prompt_vehicle_name: String = ""
+var _displayed_weapon_name: String = ""
+var _displayed_weapon_category: String = ""
+var _displayed_magazine: int = 0
+var _displayed_reserve: int = 0
+var _weapon_status_text: String = ""
+var _encounter_text: String = ""
+var _displayed_health: float = 0.0
+var _health_text: String = ""
+var _crosshair_visible: bool = false
+var _aiming_displayed: bool = false
+var _hit_marker_alpha: float = 0.0
 
 
 func _ready() -> void:
@@ -117,6 +145,62 @@ func get_speed_text() -> String:
 	return _speed_label.text
 
 
+func is_weapon_panel_visible() -> bool:
+	return _weapon_panel.visible
+
+
+func is_health_panel_visible() -> bool:
+	return _health_panel.visible
+
+
+func is_combat_controls_visible() -> bool:
+	return _combat_aim_label.visible
+
+
+func get_displayed_weapon_name() -> String:
+	return _displayed_weapon_name
+
+
+func get_displayed_weapon_category() -> String:
+	return _displayed_weapon_category
+
+
+func get_displayed_magazine() -> int:
+	return _displayed_magazine
+
+
+func get_displayed_reserve() -> int:
+	return _displayed_reserve
+
+
+func get_weapon_status_text() -> String:
+	return _weapon_status_text
+
+
+func get_encounter_text() -> String:
+	return _encounter_text
+
+
+func get_displayed_health() -> float:
+	return _displayed_health
+
+
+func get_health_text() -> String:
+	return _health_text
+
+
+func is_crosshair_visible() -> bool:
+	return _crosshair_visible
+
+
+func get_hit_marker_alpha() -> float:
+	return _hit_marker_alpha
+
+
+func is_aiming_displayed() -> bool:
+	return _aiming_displayed
+
+
 # --- Presentation ---------------------------------------------------------------
 
 func _apply_on_foot(player: PlayerController, nearby: VehicleController) -> void:
@@ -134,6 +218,8 @@ func _apply_on_foot(player: PlayerController, nearby: VehicleController) -> void
 	_throttle_label.visible = false
 	_handbrake_label.visible = false
 	_reset_label.visible = false
+	_combat_aim_label.visible = true
+	_combat_reload_label.visible = true
 	_look_label.text = "Mouse / right stick  —  Camera"
 	_interact_label.visible = true
 	_interact_label.text = "E  —  Enter vehicle" if nearby != null else "E  —  Interact / enter vehicle"
@@ -146,12 +232,15 @@ func _apply_on_foot(player: PlayerController, nearby: VehicleController) -> void
 		_prompt_vehicle_name = ""
 		_enter_prompt.visible = false
 
+	_apply_combat(player)
+
 
 func _apply_driving(vehicle: VehicleController) -> void:
 	_mode = "driving"
 	_enter_prompt.visible = false
 	_prompt_vehicle_name = ""
 	_vehicle_panel.visible = true
+	_clear_combat_widgets()
 
 	_controls_title.text = "CONTROLS  —  DRIVING"
 	_move_label.visible = false
@@ -160,6 +249,8 @@ func _apply_driving(vehicle: VehicleController) -> void:
 	_throttle_label.visible = true
 	_handbrake_label.visible = true
 	_reset_label.visible = true
+	_combat_aim_label.visible = false
+	_combat_reload_label.visible = false
 	_look_label.text = "Mouse / right stick  —  Look / recentre"
 	_interact_label.visible = true
 	_interact_label.text = "E  —  Exit vehicle"
@@ -188,3 +279,129 @@ func _apply_driving(vehicle: VehicleController) -> void:
 			_status_label.add_theme_color_override("font_color", WARN_COLOR)
 		_:
 			_status_label.add_theme_color_override("font_color", OK_COLOR)
+
+
+func _clear_combat_widgets() -> void:
+	_weapon_panel.visible = false
+	_health_panel.visible = false
+	_crosshair.visible = false
+	_crosshair_visible = false
+	_aiming_displayed = false
+	_hit_marker_alpha = 0.0
+	_displayed_weapon_name = ""
+	_displayed_weapon_category = ""
+	_displayed_magazine = 0
+	_displayed_reserve = 0
+	_weapon_status_text = ""
+	_encounter_text = ""
+	_displayed_health = 0.0
+	_health_text = ""
+
+
+func _apply_combat(player: PlayerController) -> void:
+	if player == null:
+		_clear_combat_widgets()
+		return
+	_weapon_panel.visible = true
+	_health_panel.visible = true
+	var dead := player.is_dead()
+	_crosshair.visible = not dead
+	_crosshair_visible = not dead
+
+	# --- Weapon ---
+	var combat := player.get_combat()
+	if combat != null:
+		var data := combat.get_weapon_data()
+		_displayed_weapon_name = data.display_name if data != null else ""
+		_displayed_weapon_category = data.category if data != null else ""
+		_weapon_name.text = _displayed_weapon_name.to_upper()
+		_weapon_category.text = _displayed_weapon_category.to_upper()
+		_displayed_magazine = combat.get_magazine()
+		_displayed_reserve = combat.get_reserve()
+		_magazine_label.text = "%d" % _displayed_magazine
+		_reserve_label.text = "/ %d" % _displayed_reserve
+		_magazine_label.add_theme_color_override("font_color", DANGER_COLOR if _displayed_magazine == 0 else BRIGHT_COLOR)
+
+		var mag_size := data.magazine_size if data != null else 1
+		if dead:
+			_weapon_status_text = "DOWN"
+			_weapon_status_label.add_theme_color_override("font_color", DANGER_COLOR)
+		elif combat.is_reloading():
+			_weapon_status_text = "RELOADING  %.1fS" % combat.get_reload_remaining()
+			_weapon_status_label.add_theme_color_override("font_color", WARN_COLOR)
+		elif _displayed_magazine == 0 and _displayed_reserve == 0:
+			_weapon_status_text = "EMPTY"
+			_weapon_status_label.add_theme_color_override("font_color", DANGER_COLOR)
+		elif _displayed_magazine == 0:
+			_weapon_status_text = "EMPTY — R TO RELOAD"
+			_weapon_status_label.add_theme_color_override("font_color", DANGER_COLOR)
+		elif _displayed_magazine * 4 <= mag_size:
+			_weapon_status_text = "LOW AMMO"
+			_weapon_status_label.add_theme_color_override("font_color", WARN_COLOR)
+		else:
+			_weapon_status_text = "READY"
+			_weapon_status_label.add_theme_color_override("font_color", OK_COLOR)
+		_weapon_status_label.text = _weapon_status_text
+
+		var aiming := combat.is_aiming() and not dead
+		var hit := combat.get_hit_marker_alpha() if not dead else 0.0
+		var reloading := combat.is_reloading() and not dead
+		_crosshair.set_state(aiming, combat.get_spread_degrees(), hit, reloading, combat.get_reload_progress())
+		_aiming_displayed = aiming
+		_hit_marker_alpha = hit
+	else:
+		_displayed_weapon_name = ""
+		_displayed_weapon_category = ""
+		_displayed_magazine = 0
+		_displayed_reserve = 0
+		_weapon_status_text = ""
+		_weapon_name.text = ""
+		_weapon_category.text = ""
+		_magazine_label.text = "0"
+		_reserve_label.text = "/ 0"
+		_weapon_status_label.text = ""
+		_aiming_displayed = false
+		_hit_marker_alpha = 0.0
+		_crosshair.set_state(false, 0.0, 0.0, false, 0.0)
+
+	# --- Combat encounter (shared status, if the level has one) ---
+	var encounter := get_tree().get_first_node_in_group("combat_encounter") as CombatEncounter
+	if encounter == null:
+		_encounter_text = ""
+		_encounter_label.text = ""
+	else:
+		var status := encounter.get_status_text()
+		if status == "ACTIVE":
+			_encounter_text = "WEST YARD  ·  ACTIVE  ·  %d/%d HOSTILES" % [
+				encounter.get_alive_count(), encounter.get_total_count()
+			]
+			_encounter_label.add_theme_color_override("font_color", WARN_COLOR)
+		elif status == "CLEARED":
+			_encounter_text = "WEST YARD  ·  CLEARED"
+			_encounter_label.add_theme_color_override("font_color", OK_COLOR)
+		else:
+			_encounter_text = "WEST YARD  ·  DORMANT"
+			_encounter_label.add_theme_color_override("font_color", MUTED_COLOR)
+		_encounter_label.text = _encounter_text
+
+	# --- Health ---
+	var health := player.get_health()
+	var max_health := player.get_max_health()
+	var ratio := player.get_health_ratio()
+	_displayed_health = health
+	_health_bar.value = ratio * 100.0
+	var health_now := int(ceilf(maxf(health, 0.0)))
+	_health_text = "%d / %d" % [health_now, int(roundf(max_health))]
+	_health_value.text = _health_text
+	if dead:
+		_health_state_label.text = "DOWN — RESPAWN %.1fS" % player.get_respawn_time_left()
+		_health_state_label.add_theme_color_override("font_color", DANGER_COLOR)
+	elif ratio <= 0.35:
+		_health_state_label.text = "INJURED"
+		_health_state_label.add_theme_color_override("font_color", DANGER_COLOR)
+	elif ratio < 0.999:
+		_health_state_label.text = "HURT"
+		_health_state_label.add_theme_color_override("font_color", WARN_COLOR)
+	else:
+		_health_state_label.text = "STABLE"
+		_health_state_label.add_theme_color_override("font_color", OK_COLOR)

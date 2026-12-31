@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/weapon_data.gd" id="1_weapon"]
+
+[resource]
+script = ExtResource("1_weapon")
+weapon_id = &"shotgun"
+display_name = "Rangeback 12"
+category = "shotgun"
+damage = 11.0
+pellets = 8
+max_range = 35.0
+falloff_start = 8.0
+falloff_end = 22.0
+min_damage_ratio = 0.3
+spread_degrees = 4.2
+fire_rate = 1.0
+automatic = false
+magazine_size = 6
+starting_reserve = 24
+max_reserve = 24
+reload_time = 2.2
+recoil_pitch_degrees = 3.2
+recoil_yaw_degrees = 0.6

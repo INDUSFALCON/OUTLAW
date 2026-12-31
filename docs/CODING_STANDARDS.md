@@ -20,7 +20,7 @@ exists today; follow them for new work.
 | Kind | Convention | Examples |
 | --- | --- | --- |
 | GDScript / scene files | `snake_case` | `player_controller.gd`, `test_range.tscn`, `ground_grid.gdshader` |
-| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud` |
+| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud`, `WeaponData`, `WeaponState`, `PlayerCombat`, `EnemyController`, `EnemyStateMachine`, `CombatEncounter` |
 | Autoload singletons | `PascalCase` global name, script has no `class_name` | `GameManager`, `EventBus` |
 | Scene tree nodes | `PascalCase`, descriptive | `WorldRoot`, `CameraPivot`, `PlayButton` |
 | Functions, variables, signals | `snake_case`; signals name a past event or a request | `state_changed`, `play_pressed`, `_build_environment` |
@@ -29,9 +29,12 @@ exists today; follow them for new work.
 | Folders | domain folders as laid out in the GDD/TDD repository structure | `scripts/player/`, `scenes/ui/`, `tests/unit/` |
 
 One script has one main responsibility. Put pure logic in its own `RefCounted` class when it can be tested without the
-scene tree (see `player_state_machine.gd`, `vehicle_damage.gd`, `vehicle_exit.gd`, `traffic_path_follower.gd`). Vehicle
-tuning belongs in a `VehicleData` resource (`data/vehicles/*.tres`), not in script constants, so new vehicles are data
-plus a scene.
+scene tree (see `player_state_machine.gd`, `enemy_state_machine.gd`, `vehicle_damage.gd`, `vehicle_exit.gd`,
+`traffic_path_follower.gd`, `weapon_state.gd`, `health_pool.gd`, `weapon_ballistics.gd`). Vehicle and weapon tuning
+belongs in data resources (`VehicleData` in `data/vehicles/*.tres`, `WeaponData` in `data/weapons/*.tres`), not in
+script constants, so new vehicles and weapons are data plus a scene or loadout entry. Scene-bound behaviour (input,
+physics, raycasts, signals) stays in the controller/component scripts that own it (`PlayerController`, `PlayerCombat`,
+`EnemyController`, `CombatEncounter`, `CombatFx`).
 
 ## 3. GDScript style
 
@@ -52,7 +55,10 @@ plus a scene.
   was made (for example why the threaded loader is only polled while a real threaded request is outstanding). Keep
   comments truthful when code changes.
 - Prefer explicit state and small functions over deep inheritance. No `class_name` on scripts that nothing references.
-- Strings shown in the UI use plain ASCII punctuation (`-`, `...`) to stay identical in every font and console.
+- Strings shown in the UI use plain ASCII punctuation (`-`, `...`) to stay identical in every font and console. The
+  v0.3.0 combat HUD strings are the current exception: encounter lines use the middle dot `·` and the respawn/empty
+  notices use an em dash `—` (these render in the bundled font and are asserted as-is by tests and docs). Prefer ASCII
+  for new strings and quote existing HUD strings exactly when documenting or testing them.
 - Keep functions short enough to read in one screen; extract helpers when a callback grows past roughly 40 lines.
 
 ## 4. Scenes and nodes
@@ -81,8 +87,12 @@ plus a scene.
 
 - Only two autoloads exist: `GameManager` (application state, platform facts, pointer-capture policy) and `EventBus`.
 - `EventBus` carries only events that genuinely cross system boundaries (`player_spawned`, `player_removed`,
-  `game_paused`). Local communication uses direct parent/child signals. Adding a signal to `EventBus` requires a
-  one-line `##` comment explaining who emits it and why a direct signal is not enough.
+  `game_paused`, and since v0.3.0 `gunshot_fired(shooter, origin, end, hit, loudness)`). `gunshot_fired` is emitted by
+  both `PlayerCombat` and `EnemyController`; guards listen for it to hear shots within range (GDD/TDD section 8.3,
+  shared events instead of each NPC scanning the world) and `CombatFx` listens for it to draw tracers. Local
+  communication uses direct parent/child signals (for example `EnemyController.died` / `assistance_requested` to
+  `CombatEncounter`, which relays only what needs to cross guards). Adding a signal to `EventBus` requires a one-line
+  `##` comment explaining who emits it and why a direct signal is not enough.
 
 ## 6. Platform rules (native PC)
 
@@ -110,6 +120,8 @@ plus a scene.
 - No node lookups, scene-tree searches or avoidable allocations in per-frame paths. `DebugOverlay` intentionally samples
   performance monitors and looks up the player only at its 4 Hz refresh rate.
 - Reuse materials and meshes; prefer primitive shapes and a few shared materials for blockouts.
+- Batch transient effects: `CombatFx` draws every tracer line into one `ImmediateMesh` (capped at 24 concurrent
+  tracers) rather than spawning a node per shot, and the crosshair is drawn by one `Control`.
 - Compatibility renderer only: avoid features listed in GDD/TDD section 12.2 (real-time GI, volumetric lighting,
   expensive reflections, many transparent materials or shadowed lights).
 - When a change plausibly affects frame time, draw calls or memory, run the visual capture and update
@@ -126,16 +138,25 @@ plus a scene.
 ## 9. Testing rules
 
 - Pure logic (state machines, rules, data transforms) belongs in `RefCounted` classes covered by unit tests in
-  `tests/unit/`. Register new suites in `tests/test_runner.gd`.
-- Vehicle and other physics behaviour is unit-tested through its pure pieces (`VehicleDamage`, `TrafficPathFollower`,
-  `VehicleExit`) and integration-tested through the real scene (`VehicleController`, `PlayerController`, `Hud`). Avoid
-  asserting exact tuned speeds in unit tests; integration checks record observed telemetry with INFO lines.
-- User-visible flow changes extend `tests/integration/smoke_flow.gd` with `_check()` steps.
+  `tests/unit/`. Register new suites in `tests/test_runner.gd`. Current pure pieces: `PlayerStateMachine`,
+  `EnemyStateMachine`, `VehicleDamage`, `TrafficPathFollower`, `VehicleExit`, `WeaponState`, `HealthPool` and
+  `WeaponBallistics`; `WeaponData` and `VehicleData` are plain data resources.
+- Vehicle, weapon and enemy behaviour is unit-tested through its pure pieces and integration-tested through the real
+  scene (`VehicleController`, `PlayerController`, `PlayerCombat`, `EnemyController`, `CombatEncounter`, `Hud`). Avoid
+  asserting exact tuned speeds or damage numbers in unit tests where the rule itself is the subject; integration checks
+  exercise the real `WeaponData` resources and record observed telemetry with INFO lines or check messages.
+- Keep randomness deterministic in tests: `WeaponBallistics` takes a seeded `RandomNumberGenerator`, and enemy patrol
+  points are generated from per-guard `patrol_seed` values; do not rely on unseeded global randomness.
+- User-visible flow changes extend `tests/integration/smoke_flow.gd` with `_check()` steps. Use the real input actions
+  and camera rays rather than calling combat internals directly where the flow is what is being proven.
 - Use `_wait_until()` (simulation frames) for physics-dependent conditions and `_wait_until_real()` (wall clock) for
-  anything involving worker threads.
+  anything involving worker threads. For one-shot input actions under `--fixed-fps 60`, hold the action for two physics
+  ticks (see `_press_physics_action()` in `smoke_flow.gd` and [ARCHITECTURE.md](ARCHITECTURE.md) section 12); one tick
+  is not enough for `is_action_just_pressed()`.
 - Tests must exercise the real scene or script; do not duplicate logic in the test.
 - Report only checks that were actually run and observed. State clearly what was not verified.
-- Add `tests/visual/capture_screens.gd` steps for new screens or visual states.
+- Add `tests/visual/capture_screens.gd` steps for new screens or visual states, and extend its `_fail()` checks when a
+  new shot depends on a game state (for example the encounter reading `CLEARED`).
 
 ## 10. Git and change hygiene
 

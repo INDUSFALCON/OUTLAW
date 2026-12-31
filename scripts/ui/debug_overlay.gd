@@ -66,6 +66,31 @@ func _refresh() -> void:
 		lines.append("Speed          %.2f m/s" % player.get_horizontal_speed())
 		lines.append("Position       %.1f, %.1f, %.1f" % [position.x, position.y, position.z])
 		lines.append("On floor       %s" % ("yes" if player.is_on_floor() else "no"))
+		lines.append("Health         %.0f / %.0f" % [player.get_health(), player.get_max_health()])
+		var combat := player.get_combat()
+		if combat != null:
+			var data := combat.get_weapon_data()
+			lines.append("")
+			lines.append("COMBAT")
+			lines.append("Weapon         %s  (%s)" % [
+				data.display_name if data != null else "none",
+				data.category if data != null else "-",
+			])
+			lines.append("Ammo           %d / %d" % [combat.get_magazine(), combat.get_reserve()])
+			lines.append("Aiming         %s   Reloading %s" % [
+				"yes" if combat.is_aiming() else "no",
+				"yes" if combat.is_reloading() else "no",
+			])
+			lines.append("Shots          %d fired, %d hit" % [combat.get_shots_fired(), combat.get_shots_hit()])
+
+		var encounter := get_tree().get_first_node_in_group("combat_encounter") as CombatEncounter
+		if encounter != null:
+			lines.append("Yard           %s  (%d/%d alive)" % [
+				encounter.get_status_text(), encounter.get_alive_count(), encounter.get_total_count(),
+			])
+		var fx := get_tree().get_first_node_in_group("combat_fx") as CombatFx
+		if fx != null:
+			lines.append("Tracers        %d active" % fx.get_active_tracer_count())
 
 		var vehicle := player.get_vehicle()
 		if vehicle != null:

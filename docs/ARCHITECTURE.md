@@ -1,7 +1,7 @@
 # Architecture
 
-Status: **v0.2.0** (Milestone 01 foundation + Milestone 02 player-controller core + Milestone 03 vehicle driving
-prototype).
+Status: **v0.3.0** (Milestone 01 foundation + Milestone 02 player-controller core + Milestone 03 vehicle driving
+prototype + Milestone 04 combat prototype).
 This document describes what exists in the repository today. Future systems are listed only where they define an
 extension point or a boundary.
 
@@ -17,16 +17,19 @@ extension point or a boundary.
   Compatibility renderer. Worker threads, GDExtension and desktop-only APIs are allowed when justified; paid services
   still need approval. Legacy web code paths must not be extended.
 - **Small, explicit, testable pieces.** Pure logic lives in plain `RefCounted` classes (`PlayerStateMachine`,
-  `VehicleDamage`, `VehicleExit`, `TrafficPathFollower`) so it can be unit tested headlessly. Scene-bound scripts gather
-  input and present results.
+  `VehicleDamage`, `VehicleExit`, `TrafficPathFollower`, `WeaponState`, `HealthPool`, `WeaponBallistics`,
+  `EnemyStateMachine`) so it can be unit tested headlessly. Scene-bound scripts gather input and present results.
 - **One owner per concern.** The application root owns screen flow and pause state; `GameManager` stores the
   high-level state and platform facts; scenes emit intent signals instead of calling each other. A vehicle owns its own
-  driving, damage and driver lifecycle; the player owns where the driver sits and where they step out.
+  driving, damage and driver lifecycle; the player owns where the driver sits and where they step out, plus its health
+  and combat; each guard owns its perception and state execution, and `CombatEncounter` owns only the yard-level
+  lifecycle.
 - **Data-driven tuning.** Every handling and durability number for a vehicle archetype lives in a `VehicleData`
-  resource, so new vehicles are authored as data plus a scene rather than new code.
-- **Build the technology before the city.** v0.2.0 deliberately ships one blockout range, one character, one drivable
-  sedan and one traffic car. Systems are added as isolated prototypes when they have tests and a place in the frame
-  budget.
+  resource, and every damage, spread, magazine, reload and recoil number for a firearm lives in a `WeaponData`
+  resource, so new vehicles and weapons are authored as data plus (for vehicles) a scene rather than new code.
+- **Build the technology before the city.** v0.3.0 deliberately ships one blockout range, one character, one drivable
+  sedan, one traffic car, one combat yard with three guards and three firearms. Systems are added as isolated
+  prototypes when they have tests and a place in the frame budget.
 
 ## 2. Engine configuration
 
@@ -39,7 +42,7 @@ extension point or a boundary.
 | Viewport | 1920x1080, window override 1280x720, stretch `canvas_items`, aspect `expand` | 1080p target with a comfortable desktop window |
 | Texture import | S3TC/BPTC VRAM compression enabled | Desktop export texture format |
 | Shadows | Atlas size 2048 for directional and positional lights | Limited dynamic shadows; one shadowed sun in the test range |
-| Application version | `0.2.0` | Shown in the main-menu footer and used by the Windows export preset |
+| Application version | `0.3.0` | Shown in the main-menu footer and used by the Windows export preset |
 | Autoloads | `GameManager`, `EventBus` | State/platform facts and cross-system events |
 
 `project.godot` is saved by the editor. Prefer changing settings in the editor UI; if hand-editing is unavoidable,
@@ -49,14 +52,16 @@ keep diffs minimal and verify with the automated checks.
 
 | Layer | Bit value | Name | Used by |
 | --- | --- | --- | --- |
-| 1 | 1 | `world` | Static level geometry (`StaticBody3D` with mask 0), both camera spring arms (mask 1), the traffic obstacle ray (mask 19) |
-| 2 | 2 | `player` | Player `CharacterBody3D` (layer 2, mask 17 = world + vehicle); collision shape disabled while driving or for two physics ticks after exiting |
+| 1 | 1 | `world` | Static level geometry (`StaticBody3D` with mask 0), both camera spring arms (mask 1), the traffic obstacle ray (mask 19), guard vision ray (mask 1) |
+| 2 | 2 | `player` | Player `CharacterBody3D` (layer 2, mask 17 = world + vehicle); collision shape disabled while driving or for two physics ticks after exiting. Enemy shots hit mask 3 (world + player) |
 | 3 | 4 | `interactable` | Reserved; no objects yet |
-| 4 | 8 | `npc` | Reserved; no objects yet |
+| 4 | 8 | `npc` | `EnemyController` guards (`CharacterBody3D`, layer 8, mask 3 = world + player); the player's hitscan shots hit mask 9 (world + npc) |
 | 5 | 16 | `vehicle` | `VehicleBody3D` (`VehicleController`, layer 16, mask 19 = world + player + vehicle); both sedans in the test range |
 | 6-8 | 32/64/128 | `hitbox`, `trigger`, `prop` | Reserved; no objects yet |
 
-The exit-placement shape query uses mask 17 (world + vehicle) and excludes the vehicle being left.
+The exit-placement shape query uses mask 17 (world + vehicle) and excludes the vehicle being left. Guard line-of-sight
+rays test layer 1 only and exclude the guard itself, so guards do not block each other's view; the player is tested
+analytically (range, vision cone, close-awareness radius).
 
 ## 3. Runtime structure
 
@@ -67,8 +72,10 @@ Autoloads are created before the main scene:
   `set_state()` (ignores repeats, emits `state_changed(previous, current)`),
   `is_in_gameplay()`, `capture_mouse()`, `release_mouse()`.
 - **`EventBus`** (`scripts/systems/event_bus.gd`): global signals for events that genuinely cross system boundaries:
-  `player_spawned(player)`, `player_removed(player)`, `game_paused(paused)`. Keep this list small; prefer direct
-  parent/child signals for local communication.
+  `player_spawned(player)`, `player_removed(player)`, `game_paused(paused)` and `gunshot_fired(shooter, origin, end,
+  hit, loudness)`. Keep this list small; prefer direct parent/child signals for local communication. `gunshot_fired` is
+  emitted by both `PlayerCombat` and `EnemyController`; guards listen to it for hearing (GDD/TDD section 8.3, no
+  per-NPC world scanning) and `CombatFx` listens to draw tracers.
 
 Main scene (`scenes/application/main.tscn`, root script `scripts/application/main.gd`):
 
@@ -76,7 +83,7 @@ Main scene (`scenes/application/main.tscn`, root script `scripts/application/mai
 Main (Node, PROCESS_MODE_ALWAYS)
 ├── WorldRoot (Node3D, PROCESS_MODE_PAUSABLE set in _ready)
 │   └── <current gameplay world>        instanced at runtime from a PackedScene
-├── HUD (CanvasLayer, Hud)              read-only view: location panel, controls, enter prompt, vehicle panel
+├── HUD (CanvasLayer, Hud)              read-only view: location/objective, combat + vehicle panels, crosshair, enter prompt
 ├── MainMenu (CanvasLayer)              Play, Quit (hidden only on legacy web), version label
 ├── PauseMenu (CanvasLayer)             Resume, Quit to menu
 ├── DebugOverlay (CanvasLayer)          F3 telemetry panel (refreshes 4x per second, works while paused)
@@ -109,8 +116,9 @@ BOOT -> MAIN_MENU -> LOADING -> PLAYING <-> PAUSED
   main menu (if still in `LOADING`).
 
 `Main` runs with `PROCESS_MODE_ALWAYS` and the world subtree with `PROCESS_MODE_PAUSABLE`, so `get_tree().paused = true`
-freezes gameplay (including both vehicles, the traffic autopilot and the chase camera) and the debug overlay explicitly
-keeps running (`PROCESS_MODE_ALWAYS`). Input handling in `Main._input` is disabled while a load is in progress.
+freezes gameplay (including both vehicles, the traffic autopilot, the chase camera, combat, guard AI and tracer
+effects) and the debug overlay explicitly keeps running (`PROCESS_MODE_ALWAYS`). Input handling in `Main._input` is
+disabled while a load is in progress.
 
 ### 3.2 Loading strategy (desktop threaded; legacy inline fallback)
 
@@ -164,9 +172,10 @@ Player (CharacterBody3D, layer 2, mask 17 = world + vehicle, floor_max_angle 46 
 ├── Visual               Placeholder figure built from primitives (all original/project-owned)
 │   ├── Torso, Head, Visor
 │   └── ArmLeft, ArmRight, LegLeft, LegRight     (facing -Z, Godot forward)
-├── CameraPivot (Node3D, y = 1.55)      yaw
-│   └── SpringArm3D (length 4.6 m, margin 0.15, mask 1 = world)
-│       └── Camera3D (FOV 70, far 400)
+├── CameraPivot (Node3D, y = 1.55)      yaw; position shifts along the camera right vector while aiming
+│   └── SpringArm3D (length 4.6 m, margin 0.15, mask 1 = world; aim 2.6 m)
+│       └── Camera3D (FOV 70, far 400; aim FOV 58)
+├── Combat (Node, script PlayerCombat)  aim/fire/reload/weapon switch, camera-centre hitscan
 └── (script) PlayerController
 ```
 
@@ -188,26 +197,36 @@ copies will be driven by replicated state instead of this input path.
 Each physics tick (`_physics_process`):
 
 1. Re-enable the capsule if the post-exit delay has elapsed (see 4.4).
-2. If driving a valid vehicle, ride the seat anchor (position = `vehicle.get_driver_seat_world()`, zero velocity,
+2. If dead, tick the respawn timer and return (no movement, no vehicle interaction, combat stays inert). On expiry
+   `_respawn()` restores the player at the start point with 100 hp; the capsule is re-enabled two ticks later.
+3. If driving a valid vehicle, ride the seat anchor (position = `vehicle.get_driver_seat_world()`, zero velocity,
    report `DRIVING`) and return. If the vehicle vanished, fall out to a ground-level exit.
-3. Build `input_vector` from `move_left/right/forward/back`.
-4. Convert it to a world direction relative to camera yaw (pivot Y rotation), flattened to the XZ plane.
-5. Choose walk or sprint target speed (`sprint` only counts together with move input).
-6. Vertical motion: jump if `jump` was just pressed on the floor; zero downward drift on the floor; otherwise apply gravity.
-7. Horizontal motion: accelerate toward target velocity, or brake toward zero when there is no input.
-8. `move_and_slide()`.
-9. Rotate `Visual` toward the movement direction; the body itself never rotates, so the camera stays independent.
-10. Feed the post-move snapshot to `PlayerStateMachine.update(is_on_floor, velocity, has_move_input, wants_sprint, in_vehicle)`.
-11. Refresh the nearby-vehicle candidate (`_find_nearby_vehicle()`).
+4. Account for damage-regen delay and, after `REGEN_DELAY` (4 s) without damage, heal `REGEN_RATE * delta` (8 hp/s)
+   up to the maximum.
+5. Build `input_vector` from `move_left/right/forward/back`.
+6. Convert it to a world direction relative to camera yaw (pivot Y rotation), flattened to the XZ plane.
+7. Choose target speed: `AIM_SPEED` (2.6 m/s) while aiming (aim overrides sprint), else sprint when `sprint` is held
+   together with move input, else walk.
+8. Vertical motion: jump if `jump` was just pressed on the floor; zero downward drift on the floor; otherwise apply gravity.
+9. Horizontal motion: accelerate toward target velocity, or brake toward zero when there is no input.
+10. `move_and_slide()`.
+11. Rotate `Visual` toward the movement direction; the body itself never rotates, so the camera stays independent.
+12. Feed the post-move snapshot to `PlayerStateMachine.update(...)` with the combat flags (`is_dead`, `is_reloading`,
+    `is_attacking`, `is_aiming`).
+13. Refresh the nearby-vehicle candidate (`_find_nearby_vehicle()`); the camera update (`_process`) blends the aim view.
 
 ### 4.2 State machine
 
 `scripts/player/player_state_machine.gd` (`class_name PlayerStateMachine`, extends `RefCounted`) is a pure evaluator with
 no scene-tree dependencies:
 
-| Condition | State |
+| Condition (checked top to bottom; first match wins) | State |
 | --- | --- |
-| `in_vehicle` is true (checked first, regardless of floor or input) | `DRIVING` |
+| `is_dead` (also blocks movement, combat and vehicles in `PlayerController`) | `DEAD` |
+| `in_vehicle` (regardless of floor or input) | `DRIVING` |
+| `is_reloading` | `RELOADING` |
+| `is_attacking` (0.22 s pulse after a shot) | `ATTACKING` |
+| `is_aiming` (regardless of floor, movement or sprint; aim speed cap applies) | `AIMING` |
 | not on floor and `velocity.y > 0` | `JUMPING` |
 | not on floor and `velocity.y <= 0` (apex counts as falling) | `FALLING` |
 | on floor and no move input | `IDLE` |
@@ -215,11 +234,12 @@ no scene-tree dependencies:
 | on floor, move input, sprint not held | `MOVING` |
 
 `state_changed(previous, current)` is emitted only on real transitions. `PlayerController.get_state_name()` exposes the
-state name for the HUD, debug overlay and telemetry.
+state name for the HUD, debug overlay and telemetry. `update()` accepts the combat flags as optional arguments that
+default to `false`, so locomotion-only callers need no changes.
 
-**Scope:** locomotion states plus `DRIVING` are implemented. Remaining GDD/TDD section 4.2 states (`ENTERING_VEHICLE`,
-`AIMING`, `ATTACKING`, `RELOADING`, `CROUCHING`, `SWIMMING`, `INJURED`, `DEAD`) are added together with the systems that
-give them animation, input and network meaning.
+**Scope:** locomotion states plus `DRIVING`, `AIMING`, `ATTACKING`, `RELOADING` and `DEAD` are implemented. Remaining
+GDD/TDD section 4.2 states (`ENTERING_VEHICLE`, `CROUCHING`, `SWIMMING`, `INJURED`) are added together with the systems
+that give them animation, input and network meaning.
 
 ### 4.3 Camera
 
@@ -228,6 +248,18 @@ give them animation, input and network meaning.
 - Gamepad: right stick via `camera_left/right/up/down` actions, 2.6 rad/s at full deflection.
 - Collision: the `SpringArm3D` pulls the camera in front of world geometry (mask = layer 1).
 - While driving, the on-foot camera node is released and the vehicle's `ChaseCamera` becomes the current camera (5.6).
+- **Aim blend** (`_update_aim_camera`, in `_process`): while the player is on foot, alive and `PlayerCombat.is_aiming()`,
+  three values ease exponentially (`AIM_BLEND_SPEED` 12/s) toward their aim targets and back when aim is released:
+  spring length 4.6 -> `AIM_SPRING_LENGTH` 2.6 m, camera FOV 70 -> `AIM_FOV` 58, and a shoulder offset 0 ->
+  `AIM_SHOULDER_OFFSET` 0.55 m. The offset is applied as `CameraPivot.position = _base_pivot_position +
+  _camera_right() * _aim_shoulder` with `_camera_right() = Vector3(cos(_yaw), 0, -sin(_yaw))`, i.e. along the camera's
+  horizontal right vector, not the root's local X axis (see section 12). The player model therefore sits left of
+  centre while aiming, in every facing direction.
+- **`look_at_point(point)`** solves the camera angles so the camera's centre ray passes through a world point: yaw is
+  the flat bearing to the point plus `asin(clamp(shoulder / radius, -1, 1))` when a shoulder offset is active, and
+  pitch is measured from the offset camera position. Used by tests and screenshot capture to aim deterministically.
+- **Recoil** (`add_recoil` from a shot): adds upward pitch (`recoil_pitch_degrees`) and random yaw
+  (`recoil_yaw_degrees`) to the camera, clamped to the pitch limits.
 
 ### 4.4 Vehicle interaction
 
@@ -250,6 +282,30 @@ give them animation, input and network meaning.
   passed and the body has been synced at the exit spot by `move_and_slide()`.
 - **Vehicle destroyed or removed while driving:** the next physics tick detects `not is_instance_valid(_vehicle)` or
   that the vehicle no longer lists this player as driver, and calls `_finish_exit(global_position)`.
+
+### 4.5 Health, death and respawn
+
+`PlayerController` owns a `HealthPool` with `MAX_HEALTH = 100`. `apply_damage(amount, source)` ignores non-positive
+amounts and is refused while driving or already dead; otherwise it reduces health, records the damage time (which
+restarts the regeneration delay) and emits `damaged`. `heal(amount)` is also available for future pickups (refused while
+dead).
+
+- **Regeneration:** once `REGEN_DELAY` (4 s) has passed since the last damage, health rises at `REGEN_RATE` (8 hp/s)
+  until full. Any new damage restarts the delay.
+- **Death:** at 0 hp `died` is emitted; the controller sets `_respawn_timer = RESPAWN_DELAY` (2 s), hides `Visual`,
+  disables the capsule and reports `DEAD`. The player cannot move, enter vehicles or fire while dead: `PlayerCombat`
+  cancels any reload and drops aim, and `PlayerController._unhandled_input` ignores movement/interact handling.
+- **Respawn:** after 2 s `_respawn()` places the player at `_spawn_position` with zero velocity, restores 100 hp,
+  re-shows `Visual`, emits `respawned` and calls `combat.reset_loadout()` (pistol selected, 12 / 48, shotgun 6 / 24,
+  carbine 30 / 90). The capsule is re-enabled with the same two-tick post-teleport settle used after leaving a
+  vehicle (see 4.4), so the body lands cleanly on the floor.
+- Damage received while driving is ignored; vehicle collisions do not hurt the on-foot player.
+
+### 4.6 Combat component (`Player/Combat`)
+
+`PlayerCombat` (section 6.2) is a child node of the player scene so it ticks with the player and pauses with the
+world. It owns weapon state, input for aim/fire/reload/switch and the camera-ray hitscan; `PlayerController` only
+exposes health/state/aim-camera helpers and the `get_combat()` accessor.
 
 ## 5. Vehicles
 
@@ -422,13 +478,165 @@ reach is `clamp(3.0 + speed * 1.1, 3.0, 12.0)` m; mask 19 (world + player + vehi
 passed to `_drive()` as `service_brake`, giving real foot braking (`engine_force = 0`, `brake_pedal = 1.0`) instead of
 the player's brake/reverse logic.
 
-## 6. Test range
+## 6. Combat and enemy AI
+
+```text
+scripts/combat/
+  weapon_data.gd            WeaponData (Resource)        tuning for one firearm archetype
+  weapon_state.gd           WeaponState (RefCounted)     pure magazine / cooldown / reload / resupply rules
+  weapon_ballistics.gd      WeaponBallistics (RefCounted) pure pellet spread and range damage falloff
+  health_pool.gd            HealthPool (RefCounted)      pure hit points, one-shot died, reset
+  player_combat.gd          PlayerCombat (Node)          player aim/fire/reload/switch, camera-centre hitscan
+  enemy_state_machine.gd    EnemyStateMachine (RefCounted) pure guard behaviour states
+  combat_encounter.gd       CombatEncounter (Node3D)     dormant -> active -> cleared yard controller
+  combat_fx.gd              CombatFx (Node3D)            batched ImmediateMesh tracers from gunshot events
+scripts/ai/enemy_controller.gd  EnemyController (CharacterBody3D)  perception, state execution, firing, damage
+data/weapons/pistol.tres    "Vanguard P9" WeaponData
+data/weapons/shotgun.tres   "Rangeback 12" WeaponData
+data/weapons/carbine.tres   "Cougar AR" WeaponData
+scenes/ai/enemy.tscn        Enemy guard: capsule body, primitive figure and gun, EnemyController
+```
+
+### 6.1 WeaponData (tuning)
+
+All firearms share one interface and fire hitscan rays. New weapons are `.tres` resources in `data/weapons/` listed in
+`PlayerCombat.WEAPON_PATHS` (slot order pistol, shotgun, carbine).
+
+| Weapon | `weapon_id` / category | Damage | Pellets | Mag / reserve | Spread | Reload | Fire | Recoil |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vanguard P9 | `pistol` / `handgun` | 24 | 1 | 12 / 48 | 0.7 deg | 1.4 s | semi-auto | 1.0 deg pitch / 0.25 yaw |
+| Rangeback 12 | `shotgun` / `shotgun` | 11 per pellet | 8 | 6 / 24 | 4.2 deg | 2.2 s | semi-auto | per `shotgun.tres` |
+| Cougar AR | `carbine` / `carbine` | 17 | 1 | 30 / 90 | 1.1 deg | 1.9 s | automatic | per `carbine.tres` |
+
+Common fields: `display_name`, `max_range` (60 / 35 / 80 m), `falloff_start` / `falloff_end` (22-45 / 8-22 / 30-65 m),
+`min_damage_ratio` (0.55 / 0.3 / 0.6), `fire_rate`, `starting_reserve`, `max_reserve`, `recoil_pitch_degrees`,
+`recoil_yaw_degrees`. `WeaponData` supplies defaults for every field, so a partially filled resource still loads.
+
+### 6.2 Player combat (`PlayerCombat`)
+
+`PlayerCombat` ticks in `_physics_process`:
+
+1. Advance the attack pulse, hit-marker timer and every weapon's `WeaponState.tick(delta)`.
+2. If the player is driving or dead the component is inert: on the transition it drops aim, cancels the current
+   reload and returns (ammo is kept).
+3. Read aim (`Input.is_action_pressed("aim")`), weapon cycle (`weapon_next` / `weapon_prev`, cancelling the current
+   reload and wrapping through the three slots), reload (`reload` -> `WeaponState.start_reload()`) and fire: held
+   `shoot` for automatic weapons, just-pressed `shoot` for semi-auto.
+4. **Firing** (`_try_fire`): `WeaponState.fire()` consumes one round and starts the cooldown; the ray starts at the
+   active `Camera3D` position and travels along its forward axis (`-basis.z`) with spread `spread_degrees *
+   (0.45 while aiming)`. Each pellet calls `WeaponBallistics.spread_direction`, casts against mask 9 (world + npc),
+   applies `WeaponBallistics.compute_damage` at the hit distance and calls `receive_hit(damage, position, normal,
+   camera_origin)` on an `EnemyController` (or any object exposing it). The farthest pellet end is the tracer end.
+   A hit sets the hit-marker timer (0.35 s) and increments `_shots_hit`; the shot starts the 0.22 s attack pulse,
+   applies `recoil_pitch_degrees` / `recoil_yaw_degrees` through `PlayerController.add_recoil()`, and emits
+   `EventBus.gunshot_fired(self, camera_origin, tracer_end, hit_any, 45.0)`.
+- Public accessors: current weapon data/state, `get_weapon_count()`, `get_current_index()`, magazine/reserve,
+  reload progress and remaining time, spread, aiming, shots fired/hit, hit-marker alpha, `get_spread_degrees()`,
+  `reset_loadout()`. Units of the spread multiplier and reload/cancel rules live in `WeaponState` and are unit tested.
+
+### 6.3 HealthPool
+
+Pure hit-point pool used by both the player and guards: `apply_damage(amount)` returns the amount actually removed,
+clamps at zero, emits `damaged(amount, remaining)` and `health_changed(current, maximum)` and fires `died()` once when
+health crosses to zero. `heal(amount)` clamps to maximum and is refused while dead. `reset()` restores full health and
+re-arms `died`. Non-positive damage is ignored; a zero maximum starts dead.
+
+### 6.4 Guard behaviour (`EnemyStateMachine`)
+
+Pure state machine with six states (GDD/TDD section 6.3). The controller feeds it perception facts each tick through
+`update(delta, sees_target, distance_to_target, health_ratio, arrived)` and notifies it through `notify_seen`,
+`hear_stimulus(position)` and `take_damage(from_position)`.
+
+| State | Meaning | Transitions |
+| --- | --- | --- |
+| `PATROL` | walk the local patrol loop, unaware | sight within `attack_range` (30 m) or stimulus -> `ALERT` |
+| `ALERT` | react to a sighting, sound or hit; emits `assistance_requested` once on entry | after `ALERT_DURATION` 0.6 s: visible target -> `ATTACK`, otherwise -> `SEARCH` |
+| `ATTACK` | engage a visible target, back away if too close | target lost -> `SEARCH` after `LOST_SIGHT_GRACE` 2 s; health ratio below `RETREAT_HEALTH_RATIO` 0.35 (with cooldown) -> `RETREAT` |
+| `RETREAT` | disengage while badly hurt | after `RETREAT_DURATION` 2.5 s: visible target -> `ATTACK`, otherwise -> `SEARCH`; sets a 9 s retreat cooldown |
+| `SEARCH` | move to the last known position, look around (`SEARCH_DURATION` 4.5 s) | visible target -> `ATTACK`; look-around or `SEARCH_MAX_DURATION` 12 s cap -> `RETURN` |
+| `RETURN` | walk home and resume patrol | arrived -> `PATROL`; sight -> `ALERT` (assistance is requested again) |
+
+`hear_stimulus` only moves unaware/searching/returning guards to `ALERT`; guards in `ATTACK` or `RETREAT` update
+`last_known_position` without being interrupted. `take_damage` turns unaware guards to `ALERT` toward the source
+(restarting the alert timer if already in `ALERT`) and keeps the previous last-known position when no source is given.
+
+### 6.5 Guard controller (`EnemyController`)
+
+Scene `scenes/ai/enemy.tscn`: `CharacterBody3D` on layer 8 with mask 3, capsule (radius 0.38 m, height 1.8 m), a
+primitive figure (jacket, head, visor, limbs, gun block) and `EnemyController`. Guards are in group `enemies`.
+
+- **Tuning** (`@export`): `max_health` 60, `move_speed` 1.8, `chase_speed` 3.2, `combat_speed` 2.2, `retreat_speed`
+  4.2, `vision_range` 28 m, `vision_half_angle_deg` 65, `close_awareness_radius` 3.5 m, `fire_range` 26 m,
+  `fire_interval` 0.95 s, `fire_damage` 9, `aim_spread_degrees` 1.5, `preferred_range` 9 m, `min_range` 4.5 m,
+  `patrol_radius` 2.5 m, `rng_seed`. Scene instances set `guard_id`, `display_name` and distinct seeds.
+- **Perception** (each physics tick, only while `_engagement_enabled`): skip dead, driving or null players; compute the
+  flat distance; beyond `vision_range` nothing. The player is seen when within `close_awareness_radius` or inside the
+  forward vision cone (`cos(half_angle)` vs flat direction at `_facing_yaw`), AND a ray from eye height 1.55 m to
+  player chest height 1.0 m on mask 1 (world only, excluding self) is unobstructed. Seeing the player calls
+  `notify_seen(player position)`.
+- **Hearing:** connected to `EventBus.gunshot_fired`; any shot by another shooter within the event's `loudness` of
+  the guard (player shots 45 m, guard shots 40 m) calls `hear_stimulus(origin)`. With engagement disabled, hearing is
+  ignored.
+- **Movement:** every tick the machine updates; the controller picks a target by state (next patrol point around the
+  home position, last known position, home, or a stand-off/back-away point for `ATTACK`/`RETREAT`), moves with a
+  flat velocity at the state's speed, applies gravity and turns `_facing_yaw`/the visual toward the target/player.
+  It is a straight-line walker over `move_and_slide()`: no navigation mesh or obstacle routing (the yard layout is open
+  and crate-free on the patrol paths).
+- **Firing** (`_update_combat`): in `ATTACK` only, facing a visible player within `fire_range`, the cooldown counts
+  down from `FIRE_REACTION_DELAY` (0.5 s) after entering `ATTACK` and fires every `fire_interval`; each shot is a
+  hitscan ray from the gun muzzle toward the player's chest with `aim_spread_degrees` of cone spread (seeded RNG) on
+  mask 3. A hit on the player calls `player.apply_damage(fire_damage, global_position)`. Every shot emits `shot_fired`
+  and `EventBus.gunshot_fired(self, muzzle, end, struck, 40.0)` so other guards hear it and tracers are drawn.
+- **Assistance:** entering `ALERT` emits `assistance_requested(last_known_position)`; `CombatEncounter` relays it.
+- **Damage and death:** `receive_hit(damage, hit_position, hit_normal, source_position)` / `apply_damage(amount,
+  source_position)` reduce the `HealthPool`, call `machine.take_damage(source_position)`, emit `damaged` and, at zero
+  hp, `_die()`: `_dead = true`, the collision shape is disabled, the visual tips over (90 deg roll), `died(enemy)` is
+  emitted and the body stops processing AI. Dead guards ignore further hits and assistance.
+- **Engagement gating:** `_engagement_enabled` defaults to `true` (standalone guards). `CombatEncounter` sets it
+  `false` on its guards at `_ready()`, so a dormant yard only patrols its loops and ignores the player and gunfire
+  elsewhere in the range. `set_engagement_enabled(false)` clears `_sees_player` and sets the distance to `INF`.
+  Damage still reaches `take_damage` directly, so shooting a dormant guard wakes the encounter via the assistance
+  relay. Accessors: `is_engagement_enabled()`, `get_guard_id()`, `get_display_name()`, `get_health()`,
+  `get_max_health()`, `is_dead()`, `get_state_name()`, `is_seeing_player()`, `is_alerted()`, `get_shots_fired()`,
+  `get_home_position()`, `get_last_known_position()`.
+
+### 6.6 Encounter lifecycle (`CombatEncounter`)
+
+`CombatEncounter` (group `combat_encounter`) is a `Node3D` in the test range with `yard_center = (-34, 0, 14)` and
+`activation_radius = 13.0` m.
+
+- `_ready()`: adds itself to the group, gathers its `EnemyController` children (in scene order A, B, C), disables their
+  engagement, connects `assistance_requested` and `died`, and caches the alive count.
+- `_physics_process` while dormant and not cleared: reads the on-foot, alive player; if the flat distance from the
+  yard centre is at most `activation_radius`, calls `_activate(player.global_position)`.
+- `_activate(intrusion_position)`: sets active, emits `combat_started`, enables engagement on every living guard
+  **first**, then calls `receive_assistance(intrusion_position)` on each of them. The two passes matter: the first
+  guard entering `ALERT` emits an assistance request that must reach the others, which requires their engagement to
+  be on already.
+- `_on_assistance_requested(position, source)`: if cleared, ignore; if still dormant (a dormant guard was shot from
+  outside the radius), `_activate(position)` and return; otherwise relay `receive_assistance(position)` to the other
+  living guards.
+- `_on_enemy_died(enemy)`: updates the alive count, emits `enemy_killed`; at zero alive, marks cleared (not active)
+  and emits `combat_cleared`.
+- Read-only API: `is_active()`, `is_cleared()`, `get_alive_count()`, `get_total_count()`, `get_enemies()`,
+  `get_status_text()` (one word: `"DORMANT"`, `"ACTIVE"` or `"CLEARED"` - the HUD and debug overlay format their own
+  lines from these).
+
+### 6.7 Tracers (`CombatFx`)
+
+`CombatFx` (group `combat_fx`) listens to `EventBus.gunshot_fired` with no per-shot node allocation: each event appends
+`{from, to, colour, ttl 0.09 s, hit}` (colour amber for group `player`, red otherwise), capped at 24 entries (oldest
+dropped). `_process` fades and expires entries and rebuilds one `ImmediateMesh` of line primitives with unshaded
+vertex-colour material, drawn by a single `MeshInstance3D` that casts no shadow. `get_active_tracer_count()` is used by
+the smoke test and debug overlay.
+
+## 7. Test range
 
 `scenes/world/test_range.tscn` + `scripts/world/test_range.gd`.
 
 - Scene-authored parts: `WorldEnvironment` (procedural sky, ambient light, light fog, filmic tonemap), `Sun`
   (`DirectionalLight3D`, energy 1.25, one 2048 shadow map, max distance 90 m), the `Player` instance at `(0, 0.05, 16)`,
-  and two sedan instances:
+  two sedan instances and the combat yard:
   - `ParkedVehicle` at `(-5, 0.03, 10.5)` facing -Z: enterable, starts empty on the parking brake.
   - `TrafficVehicle`: `enterable = false`, `autopilot_enabled = true`, `cruise_speed = 8.0`, `route_loop = true`, starts
     at `(25, 0.03, -30)` facing +Z (`rotation.y = PI`). Its `route_waypoints` form an octagon on the **east side** of the
@@ -436,88 +644,125 @@ the player's brake/reverse logic.
     The start point is 3 m from the wrap waypoint `(25,0,-33)` so `configure()` selects index 0 `(25,0,33)`.
     Keeping the loop on the east side means autopilot traffic never crosses the central test corridor or the vehicle
     lanes used by the parked-car checks.
+  - `CombatEncounter` at the origin with children `GuardA` `(-29, 0.05, 14)` (seed 1101), `GuardB` `(-35, 0.05, 9)`
+    (seed 2203) and `GuardC` `(-40, 0.05, 19)` (seed 3307), plus `CombatFx`. The yard's centre is `(-34, 0, 14)`; the
+    gateway spot used by tests and captures is `(-23, 0.15, 14)`, 11 m from the centre (inside the 13 m activation
+    radius) with clear line of sight to all three guards. Guards start dormant and on patrol.
 - Code-generated parts (`_build_environment()`): a 110 m x 0.5 m x 110 m ground box using
   `assets/environment/materials/ground_grid.gdshader` (world-space measurement grid), plus every entry in the `BOXES`
   table: perimeter walls, a 0.5 m crate staircase, a raised platform with a ramp, tall pillars for camera-collision
-  checks, a crate cluster for jump tests, angled barriers for wall-slide tests, and visual-only desert floor/skyline
-  boxes for depth. Colliding boxes become `StaticBody3D` on layer 1 with a matching `BoxShape3D` plus a `BoxMesh`
-  child; non-colliding entries are plain `MeshInstance3D` nodes.
+  checks, a crate cluster for jump tests, angled barriers for wall-slide tests, the west-side combat yard cover crates
+  and back barrier (around x -44..-24, z 4..22), and visual-only desert floor/skyline boxes for depth. Colliding boxes
+  become `StaticBody3D` on layer 1 with a matching `BoxShape3D` plus a `BoxMesh` child; non-colliding entries are plain
+  `MeshInstance3D` nodes. Cover crates are static geometry only; there is no cover-snap system yet.
 - This is a test environment only. Production districts will be authored scenes streamed by the world sector system
   (not implemented).
 
 Why generated geometry: the obstacle course can be iterated by editing one table, and the whole range adds no imported
 assets and stays tiny in the PCK.
 
-## 7. UI and telemetry
+## 8. UI and telemetry
 
 | Scene / script | Role |
 | --- | --- |
-| `scenes/ui/main_menu.tscn` / `main_menu.gd` | Title, Play, Quit (hidden only on legacy web), version/build footer (`BUILD <version> ... PLAYER + VEHICLE PROTOTYPE`). Emits `play_pressed`, `quit_pressed`. |
+| `scenes/ui/main_menu.tscn` / `main_menu.gd` | Title, Play, Quit (hidden only on legacy web), version/build footer (`BUILD <version> ... PLAYER + VEHICLE + COMBAT PROTOTYPE`). Emits `play_pressed`, `quit_pressed`. |
 | `scenes/ui/loading_screen.tscn` / `loading_screen.gd` | Progress bar and status text; `set_progress()`, `show_error()`. |
 | `scenes/ui/pause_menu.tscn` / `pause_menu.gd` | Resume / Quit to menu. Emits `resume_pressed`, `quit_to_menu_pressed`. |
-| `scenes/ui/hud.tscn` / `hud.gd` (`class_name Hud`) | Static in-game panels: top-left `TEST RANGE` header, bottom-left controls list, bottom-centre enter prompt, top-right vehicle panel. Visible only in gameplay. |
-| `scenes/ui/debug_overlay.tscn` / `debug_overlay.gd` | F3 performance panel. Samples engine `Performance` monitors every 0.25 s and appends a PLAYER block (and a VEHICLE block while driving). |
+| `scenes/ui/hud.tscn` / `hud.gd` (`class_name Hud`) | In-game panels: top-left `TEST RANGE` header + objective, bottom-left controls list, bottom-centre enter prompt, top-right weapon panel and west-yard encounter line, bottom-right health panel, centre `Crosshair` (`scripts/ui/crosshair.gd`). Visible only in gameplay. |
+| `scenes/ui/debug_overlay.tscn` / `debug_overlay.gd` | F3 performance panel. Samples engine `Performance` monitors every 0.25 s and appends PLAYER, COMBAT/Yard/Tracers and (while driving) VEHICLE blocks. |
 
-### 7.1 HUD (`Hud`)
+### 8.1 HUD (`Hud`)
 
 `Hud` is a read-only view: it polls the player group at 10 Hz (`REFRESH_INTERVAL = 0.1`) and never changes gameplay
 state. It has two modes:
 
-- **On foot:** shows movement controls, hides the vehicle panel, and shows the bottom-centre prompt
-  `[E]  Enter <display name>` when `player.get_nearby_vehicle()` is non-null (and updates the interact hint).
-- **Driving:** hides the prompt, shows the vehicle panel with the vehicle name (upper-case), speed in whole km/h, gear
-  (`D` / `R` / `N`), engine and body health bars with percentages, and the status text coloured green
-  (`DRIVABLE`), amber (`ENGINE DEAD`) or red (`WRECKED`). The controls panel swaps to the driving list.
+- **On foot:** shows the movement/combat controls list, the weapon panel (weapon name, category, `mag  /  reserve`,
+  status line), the west-yard encounter line, the health panel (health value and state word), the centre crosshair and
+  the bottom-centre prompt `[E]  Enter <display name>` when `player.get_nearby_vehicle()` is non-null. The vehicle
+  panel is hidden.
+  - Weapon status strings: `READY`, `RELOADING  x.xS`, `LOW AMMO` (magazine at or below a quarter), `EMPTY — R TO
+    RELOAD` (reserve available), `EMPTY` (no reserve), `DOWN` (dead).
+  - Encounter line: `WEST YARD  ·  DORMANT`, `WEST YARD  ·  ACTIVE  ·  n/3 HOSTILES`, `WEST YARD  ·  CLEARED`
+    (built from `CombatEncounter.get_status_text()` and counts).
+  - Health state: `STABLE` (full health), `HURT` (below full, above 35%), `INJURED` (35% or less), `DOWN — RESPAWN
+    x.xS` (dead). The health value shown is `ceil` of current health, e.g. `82 / 100`.
+  - The `Crosshair` control is pushed the aiming flag, spread, hit-marker alpha and reload state/progress; it draws
+    four ticks whose gap grows with spread and shrinks when aiming, a centre dot, a red X hit marker and a reload
+    progress ring. It is hidden while driving.
+- **Driving:** hides the prompt and combat widgets, shows the vehicle panel with the vehicle name (upper-case), speed
+  in whole km/h, gear (`D` / `R` / `N`), engine and body health bars with percentages, and the status text coloured
+  green (`DRIVABLE`), amber (`ENGINE DEAD`) or red (`WRECKED`). The controls panel swaps to the driving list.
 
 Read-only accessors used by tests: `get_mode()` (`"on_foot"` / `"driving"`), `get_displayed_speed_kmh()`,
 `get_displayed_gear()`, `get_displayed_status()`, `get_displayed_vehicle_name()`, `is_enter_prompt_visible()`,
-`get_prompt_text()`, `is_vehicle_panel_visible()`, `get_speed_text()`.
+`get_prompt_text()`, `is_vehicle_panel_visible()`, `get_speed_text()`, plus the combat set:
+`is_weapon_panel_visible()`, `is_health_panel_visible()`, `is_combat_controls_visible()`,
+`get_displayed_weapon_name()`, `get_displayed_weapon_category()`, `get_displayed_magazine()`,
+`get_displayed_reserve()`, `get_weapon_status_text()`, `get_encounter_text()`, `get_displayed_health()`,
+`get_health_text()`, `is_crosshair_visible()`, `get_hit_marker_alpha()`, `is_aiming_displayed()`.
 
-### 7.2 Debug overlay
+### 8.2 Debug overlay
 
 `DebugOverlay` is toggled from `Main._input` only while `GameManager.is_in_gameplay()`, so it is unavailable in menus.
 It runs with `PROCESS_MODE_ALWAYS` to keep refreshing while paused. Besides the engine monitors it lists the player
-(state, speed, position, on floor) and, while the player is seated in a vehicle, a `VEHICLE <name>` block: speed in
-km/h with gear, engine/body percentages, status, wheels in contact `n/4`, steering angle and handbrake state.
+(state, speed, position, on floor, health) and:
 
-## 8. Input map
+- a `COMBAT` block on foot: weapon name and category, `Ammo mag / reserve`, `Aiming yes/no  Reloading yes/no`,
+  `Shots n fired, m hit`; a `Yard` line with `CombatEncounter` status and alive/total count when an encounter exists;
+  and a `Tracers n active` line when `CombatFx` exists;
+- while the player is seated in a vehicle, a `VEHICLE <name>` block: speed in km/h with gear, engine/body percentages,
+  status, wheels in contact `n/4`, steering angle and handbrake state.
+
+## 9. Input map
 
 Defined in `project.godot` (`[input]`):
 
-| Action | Keyboard | Gamepad |
+| Action | Keyboard / mouse | Gamepad |
 | --- | --- | --- |
 | `move_forward` / `move_back` / `move_left` / `move_right` | W / S / A / D and arrow keys | Left stick |
 | `jump` (on foot) | Space | Button 0 (bottom face / A / Cross) |
 | `handbrake` (driving) | Space | Button 0 (bottom face / A / Cross) |
 | `sprint` | Shift | Button 10 (right shoulder / RB) |
 | `interact` | E | Button 2 (left face / X / Square) |
+| `aim` | Right mouse button | Axis 4 (left trigger) |
+| `shoot` | Left mouse button | Axis 5 (right trigger) |
+| `reload` | R | Button 3 (top face / Y / Triangle) |
+| `weapon_next` | Q and mouse wheel down | Button 14 (D-pad right) |
+| `weapon_prev` | Mouse wheel up | Button 13 (D-pad left) |
 | `reset_vehicle` | R | Button 12 (D-pad down) |
 | `pause` | Escape and P | Button 6 (Start) |
 | `toggle_debug_overlay` | F3 | Button 4 (Back/Select) |
 | `camera_left/right/up/down` | none (mouse is handled as motion events) | Right stick axes 2/3 |
 
-On foot, `move_*` drives the character. While driving, `VehicleController._drive_from_input()` reads the same `move_*`
-axes as throttle/steer, and `reset_vehicle` / `handbrake` are handled by the vehicle. `interact` is always read by
+On foot, `move_*` drives the character; `aim`, `shoot`, `reload`, `weapon_next` and `weapon_prev` are read by
+`PlayerCombat` (and ignored while driving or dead). Note `R` is shared: on foot it reloads, while driving the vehicle
+handles `reset_vehicle`. While driving, `VehicleController._drive_from_input()` reads the same `move_*` axes as
+throttle/steer, and `reset_vehicle` / `handbrake` are handled by the vehicle. `interact` is always read by
 `PlayerController`.
 
-## 9. Testing architecture
+## 10. Testing architecture
 
 - `tests/test_suite.gd` is a small base class with `check_true/false/equal/approx`; `tests/test_runner.gd` discovers
   every `test_*` method of each suite listed in `SUITE_PATHS`, creates a fresh instance per test and exits non-zero on
   failure. No third-party test framework.
-- Unit suites (`tests/unit/`, 57 tests): `test_player_state_machine.gd` (13), `test_game_manager.gd` (2),
-  `test_vehicle_damage.gd` (14), `test_traffic_path_follower.gd` (19), `test_vehicle_exit.gd` (9).
-- `tests/integration/smoke_flow.gd/.tscn` runs the real `main.tscn` headless and drives the complete flow, player
-  locomotion, traffic motion/obstacle stop/resume, vehicle prompt/enter/drive/steer/brake/reverse/exit/re-entry,
-  pause while driving, flip + reset, handbrake, wall crash and wreck flow, and a traffic-vs-parked collision (176 checks),
-  including the legacy inline-loader path used by single-threaded web builds.
+- Unit suites (`tests/unit/`, 114 tests): `test_player_state_machine.gd` (17), `test_game_manager.gd` (2),
+  `test_vehicle_damage.gd` (14), `test_traffic_path_follower.gd` (19), `test_vehicle_exit.gd` (9),
+  `test_weapon_state.gd` (14), `test_health_pool.gd` (8), `test_weapon_ballistics.gd` (9),
+  `test_enemy_state_machine.gd` (22).
+- `tests/integration/smoke_flow.gd/.tscn` runs the real `main.tscn` headless and drives the complete flow: player
+  locomotion, traffic motion/obstacle stop/resume, vehicle prompt/enter/drive/steer/brake/reverse/exit/re-entry, pause
+  while driving, flip + reset, handbrake, wall crash and wreck flow, a traffic-vs-parked collision, on-foot combat
+  (HUD, aim camera, firing, reload, weapon switching, automatic fire, activating and clearing the yard, taking damage,
+  death/respawn/regeneration), the dormant-guard gating and an ambush wake on the inline-loaded world, plus the legacy
+  inline-loader path used by single-threaded web builds (311 checks).
 - `tests/visual/capture_screens.gd/.tscn` runs the real `main.tscn` windowed, walks through menu, loading, on-foot
-  gameplay and the driving/wreck flow, writes 10 PNGs and `perf_native.json` into `artifacts/screenshots/` (git-ignored)
-  and prints the same perf dictionary. The performance sample is taken while driving.
+  gameplay, the driving/wreck flow and the combat sequence (aim at Guard A, fire, staged clear), writes 13 PNGs and
+  `perf_native.json` into `artifacts/screenshots/` (git-ignored) and prints the same perf dictionary. The performance
+  sample is taken while driving.
 
 See [TESTING.md](TESTING.md) for commands and what is verified where.
 
-## 10. Extension points and boundaries
+## 11. Extension points and boundaries
 
 | Next system | Where it plugs in | Notes / constraints |
 | --- | --- | --- |
@@ -525,8 +770,9 @@ See [TESTING.md](TESTING.md) for commands and what is verified where.
 | New player states | `PlayerStateMachine.State`, `update()`, unit tests, `PlayerController` | Add animation/input/network implications with the state (GDD/TDD section 4.2) |
 | New vehicles | `data/vehicles/<name>.tres` (`VehicleData`) + a scene under `scenes/vehicles/` with four `VehicleWheel3D`s and the same node names | Tuning should not require controller changes; add data-specific unit tests where rules change |
 | More traffic | Extra `sedan.tscn` instances with `autopilot_enabled`, `route_waypoints`, `enterable = false` | No lane graph or routing yet; routes are hand-authored world-space waypoints |
-| Combat | `scripts/combat/`, layer 6 `hitbox` | Hitboxes and damage flow are server/host authoritative later |
-| Networking | `scripts/multiplayer/` | Host-authoritative model from the GDD/TDD; `PlayerController` and `VehicleController` are local-only. With native PC only, standard desktop transports (for example ENet/UDP, or a relay service) are available instead of browser WebRTC; the transport is chosen in the networking prototype and nothing in the current code assumes one |
+| New weapons | `data/weapons/<name>.tres` (`WeaponData`) appended to `PlayerCombat.WEAPON_PATHS` | Shared hitscan interface; no model, animation or audio per weapon yet |
+| More enemies / new enemy archetypes | `EnemyStateMachine`, `EnemyController` `@export` tuning, `scenes/ai/enemy.tscn`, `CombatEncounter` | No navigation mesh or cover selection yet; guards walk straight toward targets. Hitboxes and damage flow become server/host authoritative later |
+| Networking | `scripts/multiplayer/` | Host-authoritative model from the GDD/TDD; `PlayerController`, `VehicleController` and `PlayerCombat` are local-only. With native PC only, standard desktop transports (for example ENet/UDP, or a relay service) are available instead of browser WebRTC; the transport is chosen in the networking prototype and nothing in the current code assumes one |
 | World streaming / save / audio | `maps/`, `data/`, `scripts/systems/` | Not implemented; add their docs (`WORLD_STREAMING.md`, `SAVE_SYSTEM.md`, `NETWORKING.md`) with the first real implementation |
 | Settings / launcher UI | `scenes/ui/` | Menus are passive views driven by `Main`; keep that split |
 
@@ -534,7 +780,7 @@ See [TESTING.md](TESTING.md) for commands and what is verified where.
 lights; reuse materials; avoid per-frame allocations and scene-tree searches in hot paths; keep gameplay logic within
 the frame budget (16.67 ms at 60 FPS). Current measurements and their limits are in [PERFORMANCE.md](PERFORMANCE.md).
 
-## 11. Known engine-level quirks and physics notes
+## 12. Known engine-level quirks and physics notes
 
 - **ObjectDB leak warning:** in headless runs that use `ResourceLoader.load_threaded_request()` and then quit, Godot 4.8
   prints `WARNING: 1 ObjectDB instance was leaked at exit` (one `RefCounted`). A standalone probe that only calls the
@@ -543,9 +789,18 @@ the frame budget (16.67 ms at 60 FPS). Current measurements and their limits are
 - **Rigid body teleports:** a `RigidBody3D` transform written from input/physics callbacks is reverted by the physics
   server. Any teleport of a vehicle (reset, tests) must be applied inside `_integrate_forces()` through the body state.
 - **Character body collision after teleport:** disabling and re-enabling a `CollisionShape3D` in the same frame as a
-  teleport registers the shape at the physics body's previous transform. After exiting a vehicle the capsule stays
-  disabled for two physics ticks.
+  teleport registers the shape at the physics body's previous transform. After exiting a vehicle (or respawning) the
+  capsule stays disabled for two physics ticks.
 - **VehicleWheel3D conventions:** positive `engine_force` pushes toward +Z and positive `steering` turns left; a wheel
   applies its `brake` only while its `engine_force` is zero. The controller converts and enforces both in one place.
 - **Autopilot braking:** the autopilot needs real wheel braking (`brake_pedal`) rather than the player's brake/reverse
   path, which is why `_drive()` has a `service_brake` parameter driven by the follower's `brake` flag.
+- **Shoulder offset space:** the player root never rotates (the camera pivot carries yaw), so an aim-camera offset must
+  be expressed along the camera's yaw-relative right vector (`Vector3(cos(yaw), 0, -sin(yaw))`), never the root's local
+  X axis. The original local-X version turned into depth when facing along world X and left the player model under
+  the reticle; fixed in `_update_aim_camera()` / `_camera_right()` and covered by the smoke test (lateral ~0.52 m,
+  depth ~0.00 m).
+- **Input timing under `--fixed-fps`:** in Godot 4.8 an `Input.action_press()` issued after resuming from
+  `await physics_frame` is visible to `is_action_pressed()` on that tick but to `is_action_just_pressed()` only on the
+  next physics tick. Semi-auto fire and other one-shot actions therefore need a two-tick hold in tests
+  (`_press_physics_action` in `smoke_flow.gd`); real input events do not have this delay.

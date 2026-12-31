@@ -176,7 +176,7 @@ grow_vertical = 0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.45, 0.51, 0.59, 1)
 theme_override_font_sizes/font_size = 19
-text = "BUILD 0.2.0"
+text = "BUILD 0.3.0"
 
 [node name="CreditLabel" type="Label" parent="Root"]
 anchor_left = 1.0

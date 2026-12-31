@@ -9,6 +9,10 @@ var SPRINTING := StateMachine.State.SPRINTING
 var JUMPING := StateMachine.State.JUMPING
 var FALLING := StateMachine.State.FALLING
 var DRIVING := StateMachine.State.DRIVING
+var AIMING := StateMachine.State.AIMING
+var ATTACKING := StateMachine.State.ATTACKING
+var RELOADING := StateMachine.State.RELOADING
+var DEAD := StateMachine.State.DEAD
 
 
 func test_starts_idle() -> void:
@@ -84,6 +88,10 @@ func test_state_names_are_stable() -> void:
 	check_equal(StateMachine.state_to_name(JUMPING), "JUMPING")
 	check_equal(StateMachine.state_to_name(FALLING), "FALLING")
 	check_equal(StateMachine.state_to_name(DRIVING), "DRIVING")
+	check_equal(StateMachine.state_to_name(AIMING), "AIMING")
+	check_equal(StateMachine.state_to_name(ATTACKING), "ATTACKING")
+	check_equal(StateMachine.state_to_name(RELOADING), "RELOADING")
+	check_equal(StateMachine.state_to_name(DEAD), "DEAD")
 
 
 func test_in_vehicle_always_reports_driving() -> void:
@@ -118,3 +126,47 @@ func test_leaving_vehicle_can_land_in_moving_or_falling() -> void:
 	check_equal(machine.update(true, Vector3(4, 0, 0), true, false, false), MOVING)
 	machine.update(true, Vector3.ZERO, false, false, true)
 	check_equal(machine.update(false, Vector3(0, -2, 0), false, false, false), FALLING, "exiting mid-air falls")
+
+
+func test_aiming_overrides_ground_locomotion() -> void:
+	var machine: RefCounted = StateMachine.new()
+	var state: int = machine.update(true, Vector3(4, 0, 0), true, true, false, false, false, false, true)
+	check_equal(state, AIMING, "aiming wins over sprinting/moving")
+	check_equal(machine.update(false, Vector3(0, 5, 0), true, false, false, false, false, false, true), AIMING, "aiming wins over airborne")
+
+
+func test_combat_flag_priority_attacking_then_reloading() -> void:
+	var machine: RefCounted = StateMachine.new()
+	check_equal(machine.update(true, Vector3.ZERO, false, false, false, false, false, true, true), ATTACKING, "attack pulse wins over aiming")
+	check_equal(machine.update(true, Vector3.ZERO, false, false, false, false, true, true, true), RELOADING, "reload wins over attack")
+	check_equal(machine.update(true, Vector3.ZERO, false, false, false, false, true, false, true), RELOADING, "reload wins over aim")
+	check_equal(machine.update(true, Vector3.ZERO, false, false, true, false, true, true, true), DRIVING, "driving wins over reload")
+	check_equal(machine.update(true, Vector3.ZERO, false, false, true, true, true, true, true), DEAD, "dead wins over everything")
+	check_equal(machine.update(false, Vector3(0, 5, 0), true, true, true, true, true, true, true), DEAD, "dead wins even in vehicle/air")
+
+
+func test_combat_state_transitions_emit_signals() -> void:
+	var machine: RefCounted = StateMachine.new()
+	var transitions: Array = []
+	machine.state_changed.connect(func(previous: int, current: int) -> void:
+		transitions.append([previous, current])
+	)
+	machine.update(true, Vector3.ZERO, false, false, false, false, false, false, true)
+	machine.update(true, Vector3.ZERO, false, false, false, false, false, true, true)
+	machine.update(true, Vector3.ZERO, false, false, false, false, true, false, false)
+	machine.update(true, Vector3.ZERO, false, false, false, true, false, false, false)
+	machine.update(true, Vector3.ZERO, false, false, false, false, false, false, false)
+	check_equal(transitions, [
+		[IDLE, AIMING],
+		[AIMING, ATTACKING],
+		[ATTACKING, RELOADING],
+		[RELOADING, DEAD],
+		[DEAD, IDLE],
+	])
+
+
+func test_combat_flags_default_false_for_legacy_callers() -> void:
+	var machine: RefCounted = StateMachine.new()
+	check_equal(machine.update(true, Vector3.ZERO, false, false), IDLE)
+	check_equal(machine.update(true, Vector3(4, 0, 0), true, false), MOVING)
+	check_equal(machine.update(true, Vector3.ZERO, false, false, true), DRIVING)

@@ -139,6 +139,7 @@ func _run() -> void:
 	# --- Vehicles: enter, drive, camera, HUD, damage, exit ---------------------
 	await _run_vehicle_checks(world, hud, debug_label)
 	await _run_traffic_collision_check()
+	await _run_combat_checks(world, hud, debug_label)
 
 	# --- Quit to main menu and re-enter ----------------------------------------
 	await _tap_action("pause")
@@ -169,6 +170,7 @@ func _run() -> void:
 	var inline_player := get_tree().get_first_node_in_group("player") as PlayerController
 	_check(inline_player != null and inline_player.is_on_floor(), "player spawns and lands through the inline loader")
 	_check(world_root.get_child_count() == 1, "exactly one world exists after inline loading")
+	await _run_ambush_wake_check(inline_player)
 
 	# Performance snapshot (headless rendering monitors read 0; nodes + memory
 	# are still meaningful and logged for the test record).
@@ -301,6 +303,9 @@ func _run_vehicle_checks(world: Node, hud: Hud, debug_label: Label) -> void:
 	_check(throttle_label.visible and handbrake_label.visible and reset_label.visible and not move_label.visible,
 		"driving controls replace the on-foot list")
 	_check(inter_act_label.text.contains("Exit vehicle"), "interact hint switches to exiting")
+	hud.refresh()
+	_check(not hud.is_weapon_panel_visible() and not hud.is_health_panel_visible() and not hud.is_crosshair_visible() and not hud.is_combat_controls_visible(),
+		"driving hides the combat widgets")
 
 	# --- Accelerate straight down the clear lane -------------------------------
 	await _place_vehicle(car, Vector3(-5, 0.05, 10.5), 0.0)
@@ -382,6 +387,9 @@ func _run_vehicle_checks(world: Node, hud: Hud, debug_label: Label) -> void:
 	_check(hud.get_mode() == "on_foot" and hud.is_enter_prompt_visible(), "HUD returns to on foot and offers re-entry")
 	_check(hud.get_prompt_text() == "[E]  Enter Vantage S4", "re-entry prompt names the car")
 	_check(not hud.is_vehicle_panel_visible() and move_label.visible and not throttle_label.visible, "HUD hides the vehicle panel and restores on-foot controls")
+	hud.refresh()
+	_check(hud.is_weapon_panel_visible() and hud.is_health_panel_visible() and hud.is_crosshair_visible() and hud.is_combat_controls_visible(),
+		"on-foot combat widgets return after exiting")
 	_check(car.can_enter() and car.get_body_health() == 100.0, "car stays enterable and undamaged after a clean exit")
 	await _tap_action("interact")
 	await _wait_physics_frames(10)
@@ -533,6 +541,472 @@ func _run_traffic_collision_check() -> void:
 	_check(parked_moved > 0.05 and parked_moved < 12.0, "stationary car is displaced a plausible distance (%.2f m)" % parked_moved)
 	print("  INFO traffic collision: parked moved %.2f m, traffic %.2f -> %.2f m/s, traffic hp eng %.0f body %.0f, parked hp eng %.0f body %.0f" % [
 		parked_moved, speed_before, traffic.get_speed_mps(), traffic.get_engine_health(), traffic.get_body_health(), parked.get_engine_health(), parked.get_body_health()])
+
+
+func _run_combat_checks(world: Node, hud: Hud, debug_label: Label) -> void:
+	print("\n-- combat: weapons, aiming, enemies, encounter, health --")
+	var combat := _player.get_combat()
+	var encounter := get_tree().get_first_node_in_group("combat_encounter") as CombatEncounter
+	var fx := world.get_node_or_null("CombatFx") as CombatFx
+	var crosshair := hud.get_node_or_null("Root/Crosshair") as Crosshair
+	_check(combat != null, "player has a PlayerCombat component")
+	_check(encounter != null, "test range has a CombatEncounter in the combat_encounter group")
+	_check(fx != null and crosshair != null, "test range has CombatFx and the HUD has a Crosshair")
+	if combat == null or encounter == null or fx == null or crosshair == null:
+		return
+
+	# --- On-foot HUD and starting loadout -----------------------------------
+	var enemies: Array[EnemyController] = encounter.get_enemies()
+	var pistol_data := combat.get_weapon_data()
+	_check(enemies.size() == 3 and encounter.get_total_count() == 3, "combat yard holds three guards")
+	_check(encounter.get_status_text() == "DORMANT" and not encounter.is_active() and not encounter.is_cleared(), "encounter starts dormant")
+	_check(encounter.get_alive_count() == 3, "three guards are alive at start")
+	_check(_guards_all_at(enemies, "PATROL") and _guards_all_full_health(enemies), "all guards start alive at 60 hp, patrolling and unaware")
+	var guard_engagement_off := true
+	var guard_leash_ok := true
+	for enemy: EnemyController in enemies:
+		if enemy.is_engagement_enabled():
+			guard_engagement_off = false
+		if _flat_distance(enemy.global_position, enemy.get_home_position()) > 4.0:
+			guard_leash_ok = false
+	_check(guard_engagement_off, "dormant guards have engagement disabled")
+	_check(guard_leash_ok, "dormant guards stayed on their patrol loops through the vehicle session (never chased the player to the parked car)")
+	_check(combat.get_weapon_count() == 3 and pistol_data != null and pistol_data.weapon_id == &"pistol", "player carries three weapons starting with the pistol")
+	_check(combat.get_current_index() == 0 and pistol_data.display_name == "Vanguard P9" and pistol_data.category == "handgun", "first weapon is the Vanguard P9 handgun")
+	_check(combat.get_magazine() == 12 and combat.get_reserve() == 48, "pistol starts loaded 12 / 48")
+	_check(_player.get_health() == 100.0 and _player.get_max_health() == 100.0 and not _player.is_dead(), "player starts at 100 / 100 health")
+	hud.refresh()
+	_check(hud.get_mode() == "on_foot" and not hud.is_vehicle_panel_visible(), "HUD is on foot before combat")
+	_check(hud.is_weapon_panel_visible() and hud.is_health_panel_visible() and hud.is_crosshair_visible(), "on-foot HUD shows weapon panel, health panel and crosshair")
+	_check(hud.is_combat_controls_visible(), "on-foot control list includes combat controls")
+	var aim_label := hud.get_node("Root/ControlsPanel/ControlsBox/CombatAimLabel") as Label
+	var reload_label := hud.get_node("Root/ControlsPanel/ControlsBox/CombatReloadLabel") as Label
+	_check(aim_label.visible and aim_label.text.contains("Aim") and aim_label.text.contains("Fire"), "controls list aim and fire")
+	_check(reload_label.visible and reload_label.text.contains("Reload") and reload_label.text.contains("Switch"), "controls list reload and weapon switch")
+	_check(hud.get_displayed_weapon_name() == "Vanguard P9" and hud.get_displayed_weapon_category() == "handgun", "HUD names the equipped weapon and category")
+	_check(hud.get_displayed_magazine() == 12 and hud.get_displayed_reserve() == 48 and hud.get_weapon_status_text() == "READY", "HUD shows 12 / 48 READY")
+	_check(hud.get_displayed_health() == 100.0 and hud.get_health_text() == "100 / 100", "HUD shows 100 / 100 health")
+	_check(hud.get_encounter_text().contains("DORMANT"), "HUD reports the combat yard as DORMANT")
+	_check(not hud.is_aiming_displayed() and hud.get_hit_marker_alpha() == 0.0, "crosshair is neutral when not aiming or hitting")
+
+	await _tap_action("toggle_debug_overlay")
+	_check(debug_label.text.contains("COMBAT") and debug_label.text.contains("Vanguard P9") and debug_label.text.contains("12 / 48") and debug_label.text.contains("Yard") and debug_label.text.contains("DORMANT"),
+		"debug overlay renders combat telemetry")
+	await _tap_action("toggle_debug_overlay")
+
+	# --- Quiet corner: aim camera, weapon handling, reload ------------------
+	await _place_player(Vector3(-50.0, 0.15, -45.0))
+	_check(_flat_distance(_player.global_position, Vector3(-50.0, 0.0, -45.0)) < 1.0, "player moved to the quiet south-west corner")
+	_check(encounter.get_status_text() == "DORMANT", "encounter stays dormant far from the yard")
+
+	Input.action_press("aim")
+	await _wait_physics_frames(14)
+	var camera := _player.get_camera()
+	var spring := _player.get_node("CameraPivot/SpringArm3D") as SpringArm3D
+	var pivot := _player.get_node("CameraPivot") as Node3D
+	_check(_player.is_aiming() and _player.get_state_name() == "AIMING", "holding aim puts the player in AIMING")
+	_check(combat.get_spread_degrees() < pistol_data.spread_degrees * 0.5,
+		"aiming tightens spread (%.2f -> %.2f deg)" % [pistol_data.spread_degrees, combat.get_spread_degrees()])
+	_check(camera.fov < 63.0, "aiming narrows the camera FOV toward 58 (%.1f)" % camera.fov)
+	_check(spring.spring_length < 3.3, "aiming pulls the camera closer (spring %.2f m)" % spring.spring_length)
+	var shoulder_vec := pivot.global_position - _player.global_position
+	var view_forward := -camera.global_transform.basis.z
+	view_forward.y = 0.0
+	view_forward = view_forward.normalized()
+	var shoulder_lateral := shoulder_vec.dot(camera.global_transform.basis.x)
+	var shoulder_depth := shoulder_vec.dot(view_forward)
+	_check(absf(shoulder_lateral - PlayerController.AIM_SHOULDER_OFFSET) < 0.05 and absf(shoulder_depth) < 0.15,
+		"aiming offsets the camera to the right of the view axis (lateral %.2f m, depth %.2f m)" % [shoulder_lateral, shoulder_depth])
+	hud.refresh()
+	_check(hud.is_aiming_displayed() and crosshair.aiming, "HUD crosshair switches to the aiming state")
+	var aim_start := _player.global_position
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	await _wait_physics_frames(40)
+	_check(_player.get_state_name() == "AIMING", "aiming keeps priority over moving and sprinting")
+	_check(absf(_player.get_horizontal_speed() - PlayerController.AIM_SPEED) < 0.2,
+		"aiming movement is capped at AIM_SPEED (%.2f m/s)" % _player.get_horizontal_speed())
+	_check(_player.global_position.distance_to(aim_start) > 1.0, "player still moves while aiming")
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	Input.action_release("aim")
+	await _wait_physics_frames(18)
+	_check(not _player.is_aiming() and _player.get_state_name() == "IDLE", "releasing aim returns to IDLE")
+	_check(camera.fov > 64.5 and spring.spring_length > 4.2 and Vector2(pivot.position.x, pivot.position.z).length() < 0.05,
+		"releasing aim restores the follow camera (fov %.1f, spring %.2f, shoulder %.3f)" % [camera.fov, spring.spring_length, Vector2(pivot.position.x, pivot.position.z).length()])
+	_check(absf(combat.get_spread_degrees() - pistol_data.spread_degrees) < 0.001, "hip-fire spread returns after releasing aim")
+	hud.refresh()
+	_check(not hud.is_aiming_displayed() and not crosshair.aiming, "HUD crosshair leaves the aiming state")
+
+	# Fire one pistol round into open space.
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	_check(combat.get_shots_fired() == 1 and combat.get_magazine() == 11 and combat.get_reserve() == 48, "tapping fire spends one pistol round (11 / 48)")
+	_check(combat.get_shots_hit() == 0 and combat.get_hit_marker_alpha() == 0.0, "a shot into empty space registers no hit")
+	_check(fx.get_active_tracer_count() > 0, "gunshot spawns a visible tracer")
+	await _wait_physics_frames(1)
+	_check(_player.get_state_name() == "ATTACKING", "firing enters ATTACKING during the attack pulse (state %s)" % _player.get_state_name())
+	await _wait_physics_frames(8)
+	_check(_guards_all_at(enemies, "PATROL"), "distant gunfire is outside the guards' hearing range")
+
+	# Reload: shot during reload is ignored, timer fills the magazine.
+	await _press_physics_action("reload")
+	_check(combat.is_reloading() and _player.is_reloading() and _player.get_state_name() == "RELOADING", "R starts a reload and enters RELOADING")
+	_check(combat.get_reload_remaining() > 1.0 and combat.get_reload_progress() < 0.3, "reload begins with a 1.4 s timer")
+	hud.refresh()
+	_check(hud.get_weapon_status_text().begins_with("RELOADING"), "HUD reports RELOADING with time left (\"%s\")" % hud.get_weapon_status_text())
+	_check(crosshair.reloading, "crosshair shows the reload ring")
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	await _wait_physics_frames(1)
+	_check(combat.get_shots_fired() == 1 and combat.get_magazine() == 11, "trigger pulls are ignored during a reload")
+	var reload_done: bool = await _wait_until(func() -> bool: return not combat.is_reloading(), 150)
+	_check(reload_done, "reload finishes after its timer")
+	_check(combat.get_magazine() == 12 and combat.get_reserve() == 47, "reload fills the magazine from reserve (12 / 47)")
+	await _wait_physics_frames(1)
+	_check(_player.get_state_name() == "IDLE" and not combat.is_reloading(), "player returns to IDLE after reloading")
+	hud.refresh()
+	_check(hud.get_displayed_magazine() == 12 and hud.get_displayed_reserve() == 47 and hud.get_weapon_status_text() == "READY" and not crosshair.reloading,
+		"HUD shows 12 / 47 READY with the reload ring cleared")
+
+	# Switching weapons during a reload cancels it; pistol keeps its ammo.
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	await _wait_physics_frames(14)
+	_check(combat.get_shots_fired() == 2 and combat.get_magazine() == 11 and combat.get_reserve() == 47, "second pistol shot leaves 11 / 47")
+	await _press_physics_action("reload")
+	_check(combat.is_reloading(), "reload is in progress before switching")
+	await _press_physics_action("weapon_next")
+	_check(combat.get_current_index() == 1 and combat.get_weapon_data().weapon_id == &"shotgun", "weapon_next switches to the shotgun (index 1)")
+	_check(combat.get_magazine() == 6 and combat.get_reserve() == 24, "shotgun is loaded 6 / 24")
+	_check(not combat.is_reloading() and not combat.get_weapon_state(0).is_reloading(), "switching weapons cancels the pistol reload")
+	_check(combat.get_weapon_state(0).get_magazine() == 11 and combat.get_weapon_state(0).get_reserve() == 47, "cancelled reload leaves the pistol at 11 / 47")
+	hud.refresh()
+	_check(hud.get_displayed_weapon_name() == "Rangeback 12" and hud.get_displayed_weapon_category() == "shotgun" and hud.get_displayed_magazine() == 6 and hud.get_displayed_reserve() == 24,
+		"HUD updates to the shotgun 6 / 24")
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	await _wait_physics_frames(1)
+	_check(combat.get_shots_fired() == 3 and combat.get_magazine() == 5 and combat.get_reserve() == 24, "shotgun fires one shell per trigger pull (5 / 24 left)")
+	_check(combat.get_shots_hit() == 0, "shotgun pellets into open space register no hit")
+
+	await _press_physics_action("weapon_prev")
+	_check(combat.get_current_index() == 0 and combat.get_weapon_data().weapon_id == &"pistol", "weapon_prev returns to the pistol")
+	await _press_physics_action("reload")
+	var pistol_reloaded: bool = await _wait_until(func() -> bool: return not combat.is_reloading(), 150)
+	_check(pistol_reloaded and combat.get_magazine() == 12 and combat.get_reserve() == 46, "pistol reload completes at 12 / 46")
+	await _press_physics_action("weapon_prev")
+	_check(combat.get_current_index() == 2 and combat.get_weapon_data().weapon_id == &"carbine", "weapon_prev from the first slot wraps to the carbine (index 2)")
+	_check(combat.get_magazine() == 30 and combat.get_reserve() == 90, "carbine is loaded 30 / 90")
+	hud.refresh()
+	_check(hud.get_displayed_weapon_name() == "Cougar AR" and hud.get_displayed_weapon_category() == "carbine" and hud.get_displayed_magazine() == 30 and hud.get_displayed_reserve() == 90,
+		"HUD updates to the carbine 30 / 90")
+	var shots_before_auto := combat.get_shots_fired()
+	Input.action_press("shoot")
+	await _wait_physics_frames(30)
+	Input.action_release("shoot")
+	await _wait_physics_frames(2)
+	var auto_shots := combat.get_shots_fired() - shots_before_auto
+	_check(auto_shots >= 4, "holding fire with the automatic carbine fires multiple rounds (%d shots in 0.5 s)" % auto_shots)
+	_check(combat.get_magazine() == 30 - auto_shots and combat.get_reserve() == 90, "carbine ammo drops by one per automatic shot (%d / 90)" % combat.get_magazine())
+	hud.refresh()
+	_check(hud.get_displayed_magazine() == 30 - auto_shots and hud.get_weapon_status_text() == "READY", "HUD tracks automatic fire (%d)" % hud.get_displayed_magazine())
+	await _press_physics_action("weapon_next")
+	_check(combat.get_current_index() == 0 and combat.get_weapon_data().weapon_id == &"pistol", "weapon_next from the last slot wraps back to the pistol")
+	_check(combat.get_magazine() == 12 and combat.get_reserve() == 46, "pistol keeps its reloaded 12 / 46 loadout")
+	_check(combat.get_shots_hit() == 0, "no weapon test shot hit anything")
+	_check(_guards_all_at(enemies, "PATROL") and _guards_all_full_health(enemies), "weapon tests did not disturb the dormant yard")
+
+	# --- Combat yard: activate, shoot, take fire, clear ---------------------
+	var shots_before_combat := combat.get_shots_fired()
+	var hits_before_combat := combat.get_shots_hit()
+	await _place_player(Vector3(-23.0, 0.15, 14.0))
+	_check(encounter.is_active() and not encounter.is_cleared() and encounter.get_status_text() == "ACTIVE", "stepping into the yard activates the encounter")
+	var alerted := 0
+	for enemy: EnemyController in enemies:
+		if enemy.is_alerted():
+			alerted += 1
+	_check(alerted == 3, "all three guards are alerted when the encounter starts (%d/3)" % alerted)
+	var guard_engagement_on := true
+	for enemy: EnemyController in enemies:
+		if not enemy.is_engagement_enabled():
+			guard_engagement_on = false
+	_check(guard_engagement_on, "activating the encounter enables engagement for every guard")
+	hud.refresh()
+	_check(hud.get_encounter_text().contains("ACTIVE") and hud.get_encounter_text().contains("3/3"), "HUD shows the yard ACTIVE with 3/3 hostiles (\"%s\")" % hud.get_encounter_text())
+
+	var guard_a := enemies[0]
+	var guard_b := enemies[1]
+	var guard_c := enemies[2]
+	_check(guard_a.get_guard_id() == &"guard_a" and guard_b.get_guard_id() == &"guard_b" and guard_c.get_guard_id() == &"guard_c", "guards are ordered A, B, C in the encounter")
+	_check(guard_a.get_display_name() == "Yard Guard A", "guards carry display names")
+	_player.look_at_point(guard_a.global_position + Vector3(0.0, 1.0, 0.0))
+	await _wait_physics_frames(1)
+	_check(_player_camera_hits(_player, guard_a), "gateway has a clear line of sight to Guard A")
+	var shots0 := combat.get_shots_fired()
+	var hits0 := combat.get_shots_hit()
+	var hp0 := guard_a.get_health()
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	_check(combat.get_shots_fired() == shots0 + 1 and combat.get_shots_hit() == hits0 + 1, "aimed pistol shot fires once and hits Guard A")
+	_check(combat.get_magazine() == 11 and combat.get_reserve() == 46, "pistol ammo drops to 11 / 46 after the hit")
+	_check(is_equal_approx(guard_a.get_health(), hp0 - 24.0), "pistol deals 24 damage at close range (Guard A %.0f -> %.0f hp)" % [hp0, guard_a.get_health()])
+	_check(combat.get_hit_marker_alpha() > 0.5 and fx.get_active_tracer_count() > 0, "hit confirms with a hit marker and tracer")
+	await _wait_physics_frames(1)
+	_check(_player.get_state_name() == "ATTACKING", "firing puts the player in ATTACKING (state %s)" % _player.get_state_name())
+	hud.refresh()
+	_check(hud.get_displayed_magazine() == 11 and hud.get_displayed_reserve() == 46, "HUD shows 11 / 46 after the first hit")
+	_check(hud.get_hit_marker_alpha() > 0.0 and crosshair.hit_alpha > 0.0, "HUD crosshair shows the hit marker")
+
+	# Guards react, shoot back and damage the player.
+	var took_damage: bool = await _wait_until(func() -> bool: return _player.get_health() < 100.0, 300)
+	var enemy_shots := 0
+	for enemy: EnemyController in enemies:
+		enemy_shots += enemy.get_shots_fired()
+	_check(took_damage, "an alerted guard shoots and damages the player (health %.0f)" % _player.get_health())
+	_check(enemy_shots > 0, "guards fire their weapons during the encounter (%d enemy shots)" % enemy_shots)
+	hud.refresh()
+	var health_state := (hud.get_node("Root/HealthPanel/HealthBox/HealthStateLabel") as Label).text
+	_check(hud.get_displayed_health() < 100.0 and hud.get_health_text() != "100 / 100", "HUD health drops after enemy fire (\"%s\")" % hud.get_health_text())
+	_check(health_state == "HURT" or health_state == "INJURED", "HUD health state reads HURT/INJURED (\"%s\")" % health_state)
+
+	for enemy: EnemyController in enemies:
+		if enemy.is_dead():
+			continue
+		var killed: bool = await _combat_kill_enemy(enemy)
+		_check(killed, "%s is defeated with aimed player shots" % enemy.get_display_name())
+		_check(not _player.is_dead() and _player.get_health() > 0.0, "player survives against %s (health %.0f)" % [enemy.get_display_name(), _player.get_health()])
+		if _player.is_dead():
+			return
+	_check(guard_a.is_dead() and guard_b.is_dead() and guard_c.is_dead(), "all three guards are dead")
+	_check(encounter.get_alive_count() == 0 and encounter.is_cleared() and not encounter.is_active() and encounter.get_status_text() == "CLEARED",
+		"encounter reports CLEARED with zero hostiles")
+	hud.refresh()
+	_check(hud.get_encounter_text().contains("CLEARED"), "HUD reports the yard CLEARED (\"%s\")" % hud.get_encounter_text())
+	var combat_shots := combat.get_shots_fired() - shots_before_combat
+	var combat_hits := combat.get_shots_hit() - hits_before_combat
+	_check(combat_shots >= 9 and combat_shots == combat_hits, "all %d combat shots hit (%d hits)" % [combat_shots, combat_hits])
+	var cleared_frames: int = 0
+	while cleared_frames < 30:
+		cleared_frames += 1
+		await get_tree().physics_frame
+	_check(encounter.is_cleared() and not encounter.is_active(), "cleared encounter stays cleared")
+
+	# --- Death, respawn and health regeneration -----------------------------
+	await _press_physics_action("weapon_next")
+	_check(combat.get_current_index() == 1, "equipped the shotgun before the death test")
+	var death_pos := _player.global_position
+	_player.apply_damage(999.0)
+	await _wait_physics_frames(1)
+	_check(_player.is_dead() and _player.get_health() == 0.0 and _player.get_state_name() == "DEAD", "lethal damage kills the player and enters DEAD")
+	hud.refresh()
+	_check(hud.get_displayed_health() == 0.0 and hud.get_health_text() == "0 / 100", "HUD shows 0 / 100 health while dead")
+	var down_state := (hud.get_node("Root/HealthPanel/HealthBox/HealthStateLabel") as Label).text
+	_check(down_state.begins_with("DOWN") and down_state.contains("RESPAWN"), "HUD shows the respawn countdown (\"%s\")" % down_state)
+	_check(hud.is_health_panel_visible() and not hud.is_crosshair_visible(), "HUD hides the crosshair while dead but keeps the health panel")
+	_check(hud.get_weapon_status_text() == "DOWN", "HUD weapon status reads DOWN while dead")
+	var shots_at_death := combat.get_shots_fired()
+	var shotgun_mag_at_death := combat.get_magazine()
+	Input.action_press("move_forward")
+	Input.action_press("shoot")
+	await _wait_physics_frames(10)
+	Input.action_release("shoot")
+	Input.action_release("move_forward")
+	_check(_player.global_position.distance_to(death_pos) < 0.5, "dead player ignores movement input")
+	_check(combat.get_shots_fired() == shots_at_death and combat.get_magazine() == shotgun_mag_at_death, "dead player cannot fire or spend ammo")
+	var respawned: bool = await _wait_until(func() -> bool: return not _player.is_dead(), 200)
+	_check(respawned, "player respawns after the respawn delay")
+	# The body reports its pre-death floor contact for a tick, then the capsule
+	# is re-enabled after two ticks (see PlayerController._respawn). Let the
+	# landing settle before asserting.
+	await _wait_physics_frames(4)
+	var respawn_landed: bool = await _wait_until(func() -> bool: return _player.is_on_floor(), 30)
+	await _wait_physics_frames(2)
+	_check(respawn_landed and _player.get_state_name() == "IDLE" and _player.get_health() == 100.0 and _player.is_on_floor(),
+		"respawn restores 100 hp, IDLE and floor contact (landed %s, state %s, hp %.1f, on_floor %s, y %.3f)" % [
+			str(respawn_landed), _player.get_state_name(), _player.get_health(), str(_player.is_on_floor()), _player.global_position.y,
+		])
+	_check(_flat_distance(_player.global_position, Vector3(0.0, 0.0, 16.0)) < 0.6, "respawn returns the player to the start point (%.2f m)" % _flat_distance(_player.global_position, Vector3(0.0, 0.0, 16.0)))
+	var shape := _player.get_node("CollisionShape3D") as CollisionShape3D
+	var visual := _player.get_node("Visual") as Node3D
+	_check(not shape.disabled and visual.visible and visual.rotation.length() < 0.01, "respawn restores collision, upright model and visibility")
+	_check(get_viewport().get_camera_3d() == camera and camera.current, "respawn keeps the on-foot camera current")
+	_check(combat.get_current_index() == 0 and combat.get_weapon_data().weapon_id == &"pistol" and combat.get_magazine() == 12 and combat.get_reserve() == 48, "respawn resets the loadout to the pistol 12 / 48")
+	var shotgun_state := combat.get_weapon_state(1)
+	var carbine_state := combat.get_weapon_state(2)
+	_check(shotgun_state.get_magazine() == 6 and shotgun_state.get_reserve() == 24 and carbine_state.get_magazine() == 30 and carbine_state.get_reserve() == 90,
+		"respawn resupplies every carried weapon")
+	hud.refresh()
+	_check(hud.is_weapon_panel_visible() and hud.is_crosshair_visible() and hud.get_health_text() == "100 / 100" and hud.get_displayed_weapon_name() == "Vanguard P9" and hud.get_displayed_magazine() == 12,
+		"HUD returns to full health and the pistol after respawn")
+
+	_player.apply_damage(40.0)
+	_check(_player.get_health() == 60.0 and not _player.is_dead(), "non-lethal damage leaves the player at 60 hp")
+	hud.refresh()
+	_check(hud.get_health_text() == "60 / 100" and (hud.get_node("Root/HealthPanel/HealthBox/HealthStateLabel") as Label).text == "HURT", "HUD shows 60 / 100 HURT")
+	await _wait_physics_frames(200)
+	_check(_player.get_health() == 60.0, "health does not regenerate during the 4 s delay (%.1f)" % _player.get_health())
+	var regenerating: bool = await _wait_until(func() -> bool: return _player.get_health() > 62.0, 150)
+	_check(regenerating, "health regenerates after the delay (%.1f hp)" % _player.get_health())
+	var fully_healed: bool = await _wait_until(func() -> bool: return _player.get_health() >= 100.0, 420)
+	_check(fully_healed and _player.get_health() == 100.0, "regeneration caps at full health")
+	hud.refresh()
+	_check(hud.get_health_text() == "100 / 100" and (hud.get_node("Root/HealthPanel/HealthBox/HealthStateLabel") as Label).text == "STABLE", "HUD returns to 100 / 100 STABLE")
+
+
+## Fresh-session check on the inline-loaded world: shooting a dormant guard
+## from outside the yard's activation radius must wake the whole encounter.
+func _run_ambush_wake_check(hunter: PlayerController) -> void:
+	print("\n-- combat: attacking a dormant guard from outside the yard wakes the encounter --")
+	var encounter := get_tree().get_first_node_in_group("combat_encounter") as CombatEncounter
+	_check(hunter != null and encounter != null, "fresh session has a player and a combat encounter")
+	if hunter == null or encounter == null:
+		return
+	var guards := encounter.get_enemies()
+	_check(guards.size() == 3 and encounter.get_status_text() == "DORMANT" and not encounter.is_active(), "fresh session starts with three patrolling guards and a dormant encounter")
+	if guards.is_empty():
+		return
+	var target := guards[0]
+	hunter.global_position = Vector3(-20.6, 0.15, 14.0)
+	hunter.velocity = Vector3.ZERO
+	await _wait_physics_frames(12)
+	_check(encounter.get_status_text() == "DORMANT", "standing 13.4 m from the yard centre is outside the activation radius")
+	_check(not target.is_engagement_enabled() and target.get_state_name() == "PATROL", "the target guard is still dormant and on patrol")
+	hunter.look_at_point(target.global_position + Vector3(0.0, 1.0, 0.0))
+	await _wait_physics_frames(1)
+	_check(_player_camera_hits(hunter, target), "the spot outside the yard has a clear line of sight to Guard A")
+	var hp_before := target.get_health()
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	_check(target.get_health() < hp_before, "a pistol shot from outside the yard hits the dormant guard (%.0f -> %.0f hp)" % [hp_before, target.get_health()])
+	_check(encounter.is_active() and encounter.get_status_text() == "ACTIVE", "damaging a dormant guard wakes the encounter")
+	var engaged := 0
+	var alerted := 0
+	for guard: EnemyController in guards:
+		if guard.is_engagement_enabled():
+			engaged += 1
+		if guard.is_alerted():
+			alerted += 1
+	_check(engaged == 3 and alerted == 3, "waking the encounter enables engagement and alerts all three guards (%d engaged, %d alerted)" % [engaged, alerted])
+	Input.action_release("shoot")
+
+
+# --- Helpers for the combat checks -------------------------------------------
+
+## Taps a one-shot input action. In Godot 4.8 an action_press issued after a
+## physics_frame resume is reported as is_action_just_pressed() on the NEXT
+## physics tick (verified with --fixed-fps 60), so hold for two ticks.
+func _press_physics_action(action: String) -> void:
+	Input.action_press(action)
+	await _wait_physics_frames(2)
+	Input.action_release(action)
+	await _wait_physics_frames(1)
+
+
+func _guards_all_at(enemies: Array[EnemyController], state_name: String) -> bool:
+	for enemy: EnemyController in enemies:
+		if enemy.is_dead() or enemy.get_state_name() != state_name:
+			return false
+	return true
+
+
+func _guards_all_full_health(enemies: Array[EnemyController]) -> bool:
+	for enemy: EnemyController in enemies:
+		if enemy.is_dead() or not is_equal_approx(enemy.get_health(), 60.0):
+			return false
+	return true
+
+
+## True when the player's current camera centre ray first strikes [param enemy].
+func _player_camera_hits(shooter: PlayerController, enemy: EnemyController) -> bool:
+	var camera := shooter.get_camera()
+	if camera == null:
+		return false
+	var from := camera.global_position
+	var forward := -camera.global_transform.basis.z
+	if forward.length_squared() < 0.0001:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(from, from + forward.normalized() * 120.0, 9, [shooter.get_rid()])
+	var result := shooter.get_world_3d().direct_space_state.intersect_ray(query)
+	if result.is_empty():
+		return false
+	return result["collider"] == enemy
+
+
+## Fires aimed pistol shots at [param enemy] until it dies; repositions to a
+## clear firing spot if cover blocks the current line of fire.
+func _combat_kill_enemy(enemy: EnemyController) -> bool:
+	var combat := _player.get_combat()
+	var attempts := 0
+	while not enemy.is_dead() and attempts < 16:
+		attempts += 1
+		if _player.is_dead():
+			return false
+		var can_fire: bool = await _wait_until(func() -> bool: return combat.get_current_weapon().can_fire(), 40)
+		if not can_fire:
+			if combat.get_magazine() <= 0:
+				await _press_physics_action("reload")
+				await _wait_until(func() -> bool: return combat.get_current_weapon().can_fire(), 180)
+			continue
+		_player.look_at_point(enemy.global_position + Vector3(0.0, 1.0, 0.0))
+		await _wait_physics_frames(1)
+		if not _player_camera_hits(_player, enemy):
+			var moved: bool = await _reposition_for_shot(enemy)
+			if not moved:
+				continue
+			_player.look_at_point(enemy.global_position + Vector3(0.0, 1.0, 0.0))
+			await _wait_physics_frames(1)
+			if not _player_camera_hits(_player, enemy):
+				continue
+		var health_before := enemy.get_health()
+		Input.action_press("shoot")
+		await _wait_physics_frames(2)
+		Input.action_release("shoot")
+		await _wait_physics_frames(1)
+		if enemy.get_health() >= health_before and not enemy.is_dead():
+			await _wait_physics_frames(2)
+	return enemy.is_dead()
+
+
+## Teleports the player to the nearest free spot with a clear world line to
+## [param enemy]. Returns true when a firing position was found.
+func _reposition_for_shot(enemy: EnemyController) -> bool:
+	var space := _player.get_world_3d().direct_space_state
+	var center := enemy.global_position + Vector3(0.0, 1.0, 0.0)
+	var radii: Array[float] = [5.0, 6.5, 4.0, 8.0]
+	for radius: float in radii:
+		for i: int in 12:
+			var angle := TAU * float(i) / 12.0 + radius * 0.7
+			var spot := enemy.global_position + Vector3(cos(angle), 0.0, sin(angle)) * radius
+			spot.y = 0.15
+			if absf(spot.x) > 50.0 or absf(spot.z) > 50.0:
+				continue
+			var shape := SphereShape3D.new()
+			shape.radius = 0.45
+			var shape_query := PhysicsShapeQueryParameters3D.new()
+			shape_query.shape = shape
+			shape_query.transform = Transform3D(Basis.IDENTITY, spot + Vector3(0.0, 1.0, 0.0))
+			shape_query.collision_mask = 1
+			if not space.intersect_shape(shape_query, 1).is_empty():
+				continue
+			var eye := spot + Vector3(0.0, 1.7, 0.0)
+			var world_ray := PhysicsRayQueryParameters3D.create(eye, center, 1)
+			if not space.intersect_ray(world_ray).is_empty():
+				continue
+			_player.global_position = spot
+			_player.velocity = Vector3.ZERO
+			await _wait_physics_frames(3)
+			_player.look_at_point(enemy.global_position + Vector3(0.0, 1.0, 0.0))
+			await _wait_physics_frames(1)
+			if _player_camera_hits(_player, enemy):
+				return true
+	return false
 
 
 # --- Helpers for the vehicle checks ------------------------------------------

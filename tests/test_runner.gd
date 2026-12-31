@@ -11,6 +11,10 @@ const SUITE_PATHS := [
 	"res://tests/unit/test_vehicle_damage.gd",
 	"res://tests/unit/test_traffic_path_follower.gd",
 	"res://tests/unit/test_vehicle_exit.gd",
+	"res://tests/unit/test_weapon_state.gd",
+	"res://tests/unit/test_health_pool.gd",
+	"res://tests/unit/test_weapon_ballistics.gd",
+	"res://tests/unit/test_enemy_state_machine.gd",
 ]
 
 

@@ -1,8 +1,11 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/test_range.gd" id="1_range"]
 [ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="2_player"]
 [ext_resource type="PackedScene" path="res://scenes/vehicles/sedan.tscn" id="3_sedan"]
+[ext_resource type="PackedScene" path="res://scenes/ai/enemy.tscn" id="4_enemy"]
+[ext_resource type="Script" path="res://scripts/combat/combat_encounter.gd" id="5_encounter"]
+[ext_resource type="Script" path="res://scripts/combat/combat_fx.gd" id="6_fx"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.219608, 0.4, 0.658824, 1)
@@ -53,3 +56,27 @@ autopilot_enabled = true
 cruise_speed = 8.0
 route_loop = true
 route_waypoints = PackedVector3Array(25, 0, 33, 32, 0, 40, 38, 0, 40, 46, 0, 33, 46, 0, -33, 38, 0, -40, 32, 0, -40, 25, 0, -33)
+
+[node name="CombatEncounter" type="Node3D" parent="."]
+script = ExtResource("5_encounter")
+
+[node name="GuardA" parent="CombatEncounter" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -29, 0.05, 14)
+guard_id = &"guard_a"
+display_name = "Yard Guard A"
+rng_seed = 1101
+
+[node name="GuardB" parent="CombatEncounter" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -35, 0.05, 9)
+guard_id = &"guard_b"
+display_name = "Yard Guard B"
+rng_seed = 2203
+
+[node name="GuardC" parent="CombatEncounter" instance=ExtResource("4_enemy")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -40, 0.05, 19)
+guard_id = &"guard_c"
+display_name = "Yard Guard C"
+rng_seed = 3307
+
+[node name="CombatFx" type="Node3D" parent="."]
+script = ExtResource("6_fx")

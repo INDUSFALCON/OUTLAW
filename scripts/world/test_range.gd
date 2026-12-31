@@ -10,6 +10,12 @@ extends Node3D
 ## The traffic sedan in [code]test_range.tscn[/code] loops around an octagon on
 ## the east side of the range (x 25..46, z -40..40), clear of the central test
 ## corridor and the vehicle lanes so autopilot traffic never crosses them.
+##
+## The west side (around x -44..-24, z 4..22) is the Milestone 04 combat yard:
+## three patrolling guards and cover crates sit inside a dormant
+## [CombatEncounter] that wakes when the player walks in. It is clear of the
+## central corridor (x ~ -5) and the east-side traffic loop so existing vehicle
+## and traffic checks never trigger it.
 
 ## Physics layer 1 ("world") from project.godot layer_names.
 const WORLD_LAYER := 1
@@ -84,6 +90,13 @@ const BOXES := [
 	{"position": Vector3(-3, 0.6, -15), "size": Vector3(0.5, 1.2, 5), "material": "barrier"},
 	{"position": Vector3(14, 0.5, -15), "size": Vector3(4, 1.0, 1.0), "material": "barrier", "rotation": Vector3(0, 35, 0)},
 	{"position": Vector3(-13, 0.75, 7), "size": Vector3(5, 1.5, 0.8), "material": "barrier", "rotation": Vector3(0, -25, 0)},
+
+	# --- Combat yard (west side): cover crates and a back barrier ---------------
+	{"position": Vector3(-27, 0.6, 18.0), "size": Vector3(1.8, 1.2, 1.8), "material": "crate"},
+	{"position": Vector3(-33, 0.6, 5.5), "size": Vector3(1.8, 1.2, 1.8), "material": "crate_alt"},
+	{"position": Vector3(-38, 0.6, 14.0), "size": Vector3(1.8, 1.2, 1.8), "material": "crate"},
+	{"position": Vector3(-25.5, 0.5, 10.2), "size": Vector3(1.0, 1.0, 1.0), "material": "crate_alt"},
+	{"position": Vector3(-44.5, 0.8, 14.0), "size": Vector3(0.8, 1.6, 6.0), "material": "barrier"},
 ]
 
 

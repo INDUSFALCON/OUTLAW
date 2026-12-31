@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/weapon_data.gd" id="1_weapon"]
+
+[resource]
+script = ExtResource("1_weapon")
+weapon_id = &"pistol"
+display_name = "Vanguard P9"
+category = "handgun"
+damage = 24.0
+pellets = 1
+max_range = 60.0
+falloff_start = 22.0
+falloff_end = 45.0
+min_damage_ratio = 0.55
+spread_degrees = 0.7
+fire_rate = 4.5
+automatic = false
+magazine_size = 12
+starting_reserve = 48
+max_reserve = 48
+reload_time = 1.4
+recoil_pitch_degrees = 1.1
+recoil_yaw_degrees = 0.25
