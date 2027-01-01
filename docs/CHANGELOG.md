@@ -3,6 +3,166 @@
 All notable changes to Project Outlaw. Format loosely follows Keep a Changelog; versions follow the project version in
 `project.godot` (`application/config/version`).
 
+## [0.4.0] - 2027-01-01
+
+Milestone 05: native-PC three-player LAN co-op networking prototype. The Test Range can now be played by up to three
+players (host + two clients) over Godot's built-in high-level multiplayer API and ENet (no new dependency). The host
+owns guard AI, the encounter, vehicle physics and hit resolution; every peer owns its own player's locomotion, ammo,
+fire-rate and health pool. Remote players, vehicles, guards and the encounter replicate to all peers, the HUD/F3
+overlay show the session state, and a four-peer headless test exercises hosting, joining, rejection, driving, combat,
+damage routing, death/respawn, leaving and host shutdown.
+
+> Scope note: `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md` are not present in the repository
+> and the Milestone 05 direction question was not answered, so this milestone implements a designed **LAN co-op
+> networking prototype** with clearly documented limits rather than a claim of matching an unseen M05 spec.
+
+### Added
+
+- **Network rules** (`scripts/multiplayer/net_rules.gd`, pure `class_name NetRules`): `MAX_PLAYERS = 3`,
+  `DEFAULT_PORT = 27015`, `DEFAULT_ADDRESS = "127.0.0.1"`, `PROTOCOL_VERSION = 1`, `DEFAULT_NAME = "OUTLAW"`, port
+  range 1024-65535, name limit 16 chars; `next_free_slot`, `sanitize_player_name` (strips control characters, trims,
+  truncates, falls back to `OUTLAW`), `parse_port` / `is_valid_port`, `is_valid_address`, three per-slot spawn points
+  (`(0, 0.05, 16)`, `(-2.6, 0.05, 17)`, `(2.6, 0.05, 17)`), state-flag packing (dead/driving/aiming/moving/sprinting),
+  shot-direction clamping and cadence constants: player/vehicle snapshots 20 Hz, guard snapshots 10 Hz, drive input
+  30 Hz with `DRIVE_INPUT_TTL = 0.3` s, state heartbeat 0.5 s, `MAX_PELLETS = 16`, `MAX_SHOT_ORIGIN_OFFSET = 6.0` m,
+  `MIN_DIRECTION_LENGTH = 0.5`.
+- **Session autoload** (`scripts/multiplayer/network_session.gd`, autoload `NetworkSession`): `Mode { OFFLINE, JOINING,
+  HOST, CLIENT }`, signals `session_started(world_key, slot)`, `session_ended(reason)`, `join_failed(reason)`,
+  `roster_changed`; `host_game(port, name, key)` opens an `ENetMultiplayerPeer` with `create_server(port, MAX_PLAYERS)`
+  (so a fourth joiner reaches the roster check instead of an opaque transport error) and reserves peer 1 / slot 0;
+  `join_game(address, port, name)` connects and sends `_hello(name, PROTOCOL_VERSION)`; 6 s `JOIN_TIMEOUT_SEC`; host
+  rejects protocol mismatch (`Protocol mismatch — host is running a different build.`) and a full session
+  (`Session is full (3 players max).`) via `_join_rejected`, then disconnects the rejected peer 0.25 s later;
+  `_roster_sync`, `_start_session(key, slot, roster)`, `_host_closed(reason)`, `attach_world` / `detach_world` /
+  `end_session`, `_on_peer_disconnected` releases the departed peer's vehicle/proxy state before broadcasting the
+  roster; unreachable/dead port reports `Could not reach host at <addr>:<port>.` or `Connection timed out.`; host
+  closing reports `Host ended the session.` (or `Disconnected from host.` if the transport disconnect arrives first).
+  Owns the three fixed-path sync child nodes `Players`, `Vehicles` and `Combat`; solo play never calls into it.
+- **Player replication** (`scripts/multiplayer/player_sync.gd`, `PlayerSync`): 20 Hz snapshots from each peer to the
+  host, relayed to the other peers; `RemotePlayer_<peer_id>` proxy nodes (`PlayerController.configure_remote` + append
+  to roster order) spawned at the slot spawn point, removed when the peer leaves; host applies remote health through
+  `HealthPool.sync_health`; `route_damage_to_owner(peer_id, amount, source)` sends host-decided damage to the owning
+  client with a reliable `_receive_damage` RPC, which applies it to the real local health pool.
+- **Vehicle replication** (`scripts/multiplayer/vehicle_sync.gd`, `VehicleSync`): deterministic network index (vehicles
+  sorted by node name, identical on all peers); host broadcasts 20 Hz transform/velocity/engine/body-health snapshots;
+  clients freeze cars into replicas; clients send reliable enter/exit/reset requests; host validates enter (sender in
+  roster, has an alive on-foot proxy, vehicle enterable/not wrecked/empty, and the proxy is within the vehicle's
+  interaction range + `ENTER_RANGE_TOLERANCE = 1.5` m), answers with `_driver_changed` / `_driver_exited`;
+  driver state re-broadcast every 0.5 s; clients send 30 Hz throttle/steer/handbrake packets for the car they drive,
+  host applies them through `VehicleController.set_remote_drive_input` and drives with zero input after 0.3 s without
+  packets; host assigns a remote driver's exit position with the normal `VehicleExit` placement.
+- **Combat replication** (`scripts/multiplayer/combat_sync.gd`, `CombatSync`): host broadcasts 10 Hz guard snapshots
+  (position, facing yaw, health, dead) and reliable encounter status/alive-count (with 0.5 s heartbeat); clients run
+  guards and the encounter as inert replicas; client shots are predicted locally for tracers/hit marker and submitted
+  to the host (`submit_player_shot(weapon_id, origin, directions)`), which validates the sender, weapon id, pellet
+  budget and origin offset, resolves spread directions against guards/geometry, applies authoritative `receive_hit`
+  damage and broadcasts the resulting player-shot FX; guard shots are forwarded as FX-only events to all peers.
+- **Co-op player mode** (`scripts/player/player_controller.gd`): `configure_remote`, `apply_remote_state`,
+  `apply_network_spawn`, `begin_network_drive` / `end_network_drive` (client hidden passenger riding a host-driven
+  car's seat anchor, chase camera and HUD driving view), `choose_exit_position`, `get_visual_yaw`, `is_sprinting`,
+  `is_remote_proxy` / `get_remote_peer_id`; client `interact` asks the host (`VehicleSync.request_enter` /
+  `request_exit`); proxies have `collision_mask = 0` (stay on layer 2 for guard sight/shots), interpolate at 18/s and
+  snap to the target when farther than 8 m or while driving; proxies never take local damage (routed to the owner).
+- **Co-op vehicle mode** (`scripts/vehicle/vehicle_controller.gd`): `set_network_replica(enabled)` freezes a client car
+  (`FREEZE_MODE_STATIC`), `set_network_index` / `get_network_index`, `apply_network_snapshot`, replica interpolation at
+  18/s with a 4 m snap distance, `set_network_replica_driver`, `set_remote_drive_input` / `clear_remote_drive_input`
+  (clamped, finite, 0.3 s expiry), client `reset_vehicle` routed as a reset request; `COLLISION_MASK_VEHICLE` is now 17
+  (world + vehicle); the traffic obstacle ray keeps mask 19.
+- **Co-op combat/AI modes:** `EnemyController.set_network_replica` / `apply_network_state` (inert replica, hearing
+  disconnected, physics off, 16/s interpolation, 6 m snap, replicated death pose), guard perception now considers every
+  living on-foot player in group `player` and targets the nearest visible one, guard shots damage whichever
+  `PlayerController` they hit; `CombatEncounter.set_network_replica` / `apply_network_state` (clients mirror the
+  host's status/alive count and emit the same lifecycle signals); `HealthPool.sync_health` and
+  `VehicleDamage.sync_health` replica setters (clamp, emit `health_changed` only on change, one-shot engine/wrecked
+  signals on transitions, never emit `died`/damage signals).
+- **Co-op UI and flow:** main-menu `CoopPanel` (`CO-OP SESSION   ·   LAN   ·   UP TO 3 PLAYERS`, callsign / host address
+  / port fields defaulting to `OUTLAW` / `127.0.0.1` / `27015`, `HOST CO-OP SESSION` and `JOIN SESSION` buttons, status
+  line, same-build/LAN hint) emitting `host_pressed(address, port, player_name)` / `join_pressed(...)`; `Main` connects
+  the session signals, loads the world on session start, calls `NetworkSession.attach_world()` after instancing and
+  `detach_world()` when clearing, returns to the menu with the reason when a session ends, and ends the session on
+  quit; menu validation strings `INVALID PORT — use 1024-65535.` and `INVALID ADDRESS — enter a host name or IP
+  address.`, status `Solo: press PLAY. Co-op: host or join a LAN session.`, `HOSTING on port <n> — waiting for up to 2
+  players...`, `Connecting to <addr>:<port>...`, `JOIN FAILED — <reason>`; HUD `CoopLabel` shows
+  `CO-OP  ·  HOST/CLIENT  ·  n/3  ·  NAME / NAME` while online (hidden offline) with `get_coop_text()` /
+  `is_coop_label_visible()`; F3 overlay gains a `NETWORK` block (`Mode ... Slot ...`, `Peers n / 3`, `Roster ...`).
+- **Unit tests:** new `tests/unit/test_session_rules.gd` (9 tests): slot assignment and the 3-player cap, name
+  sanitization, port validation/parsing, address validation, spawn points/transforms, state flag packing/reading,
+  pellet-direction clamping/normalizing, `HealthPool.sync_health` and `VehicleDamage.sync_health`. 10 suites, 123
+  tests total.
+- **Network integration test:** `tests/network/net_peer.gd` + `.tscn` (one headless process per role, real
+  `main.tscn`, flag-file coordination in `--flagdir`, 85 s per-peer watchdog, shared `abort` fail-fast flag) and
+  `tools/run_network_test.ps1` (`-Godot`, `-Port` default 27015, `-TimeoutSeconds` default 120; probes dead port
+  `Port + 1`; logs in `artifacts/network_test/logs`, flags in `artifacts/network_test/flags`). Roles: `host` (ALPHA,
+  104 checks), `reject` (ECHO, 31 checks: menu validation, dead port, full session), `bravo` (BRAVO, 126 checks:
+  join, movement, drive, combat, damage, death/respawn, host quit), `charlie` (CHARLIE, 78 checks: observe BRAVO,
+  rejected occupied car, combat, pause + quit) — **339 checks, 0 failures**. `tools/run_tests.ps1` adds the network
+  step by default and a `-SkipNetwork` switch.
+
+### Changed
+
+- `project.godot` version `0.4.0` and autoload `NetworkSession="*res://scripts/multiplayer/network_session.gd"`;
+  `export_presets.cfg` Windows product/file version `0.4.0` / `0.4.0.0`; main menu footer
+  `BUILD 0.4.0   ·   GODOT 4.8-stable (official)   ·   CO-OP NETWORKING PROTOTYPE`; HUD objective
+  `Milestone 05 — three-player co-op networking (LAN)`, footer `v0.4.0 · CO-OP NETWORKING PROTOTYPE`.
+- Physics layers: `scenes/player/player.tscn` player mask is now **25** (world + npc + vehicle) while remaining layer
+  2; remote proxies keep layer 2 with mask 0; the sedan scene/controller uses `COLLISION_MASK_VEHICLE = 17` (world +
+  vehicle) while the traffic obstacle ray still tests mask 19; the exit shape query uses `EXIT_BLOCK_MASK = 17`.
+- `PlayerCombat` runs inert on remote proxies; on a client a shot is still predicted locally (tracer, hit marker,
+  ammo, recoil) but damage is resolved only by the host from the submitted pellet directions; the host broadcasts
+  player-shot FX for its own shots.
+- `VehicleController` signals/flow unchanged in solo play; `EnemyController` perception/encounter activation now
+  iterate group `player` (with one player this behaves exactly as before).
+- `scenes/ui/main_menu.tscn` gains the co-op panel; `scenes/ui/hud.tscn` gains `CoopLabel` and the new objective/footer.
+- Documentation updated to v0.4.0: README, `ARCHITECTURE.md` (new section 7 co-op networking, physics layers,
+  replicas, HUD/NETWORK block, quirks; later sections renumbered), `TESTING.md`, `CHANGELOG.md`; plus refreshed figures
+  in `PERFORMANCE.md`, `BUILD_AND_EXPORT.md`, `ASSET_LICENSES.md`, `CODING_STANDARDS.md`.
+
+### Fixed (found during Milestone 05 verification)
+
+- **Remote proxies collided with the host-authoritative car:** a proxy interpolating across or into the parked sedan
+  hit it as a `CharacterBody3D` on the vehicle mask (19) and could shove or wreck the car on the host. Proxies now have
+  `collision_mask = 0` and the vehicle mask is 17 (world + vehicle); players still collide with cars because the player
+  mask includes the vehicle layer.
+- **Client vehicle replicas stalled with NaN wheel transforms:** a `VehicleBody3D` frozen as `FREEZE_MODE_KINEMATIC`
+  still received body-state syncs. Replicas now use `FREEZE_MODE_STATIC`, which never syncs and keeps the wheels in
+  their resting pose while riding the replicated body transform.
+- **Seat/enter checks raced proxy interpolation:** the host now tolerates 1.5 m (`ENTER_RANGE_TOLERANCE`) when
+  validating enter requests from a client's proxy, and hidden driving proxies snap exactly to the vehicle seat anchor
+  so guard targeting and host checks see the true seat position.
+
+### Verified
+
+- `tools/run_tests.ps1` (full headless runner, 2027-01-01): exit 0; unit tests **123 run / 0 failed** across 10 suites
+  (17 + 2 + 14 + 19 + 9 + 14 + 8 + 9 + 22 + 9); integration smoke **311 checks / 0 failed**; network integration
+  **339 checks / 0 failed** (host 104, reject 31, bravo 126, charlie 78), all four peers exit 0.
+- Capture-only run `tools/run_tests.ps1 -SkipUnit -SkipIntegration -SkipNetwork -WithVisualCapture`: exit 0, **13 PNGs
+  at 1280x720** regenerated plus `perf_native.json` (1112 fps / 146 draw calls / 6,694 primitives / 354 nodes / 455
+  objects / 81.4 MB static / 55.6 MB video / 3.214 ms process / 0.678 ms physics). The main menu (co-op panel) and
+  gameplay HUD captures were visually inspected; the other 11 were regenerated but not individually reviewed.
+- Windows release export `tools/export_builds.ps1 -Clean`: exit 0, `exports/windows/ProjectOutlaw.exe` **104,693,312
+  bytes (99.8 MB)**, FileVersion 0.4.0.0 / ProductVersion 0.4.0, PCK lists 10 scenes, 32 scripts (27 existing + 5
+  multiplayer scripts), 1 shader, 4 data resources, 1 icon. The exported exe was only booted with `--headless --quit`
+  (exit 0 within 20 s); windowed launch and co-op gameplay inside the exported exe were not exercised.
+- Engine exit warning: the host, bravo and charlie network peer stderr logs each contain the known
+  `WARNING: 1 ObjectDB instance was leaked at exit` (non-fatal, exit code 0); the reject peer (which never loads the
+  world) has none. The headless smoke and capture runs show the same warning as before.
+
+### Known limitations
+
+- LAN only; no relay/NAT traversal, matchmaking, lobby, ready-up, chat, voice, dedicated server, reconnect or
+  mid-session resume. All peers must run the same build and protocol version.
+- Pause is local only and does not freeze remote peers.
+- Client movement/speed, ammo/fire-rate and health regeneration are client-authoritative; only the shot request,
+  vehicle requests and drive input are validated on the host. Not an anti-cheat design.
+- Client hit markers/tracers are predicted from local replicas before the host resolves damage; the authoritative
+  result replicates back with the guard snapshot.
+- Remote proxies do not collide with world geometry/cars/other players and are hidden while driving or dead.
+- No reconnect; late joiners converge through heartbeats rather than a full state snapshot.
+- The host-close notice can race the transport disconnect, so a client's return status may read
+  `Disconnected from host.` instead of `Host ended the session.` (the network test accepts either).
+- Guard shot FX replication is forwarded but not deterministically asserted by the network test.
+- No co-op/network performance, bandwidth, latency or jitter measurements exist yet.
+
 ## [0.3.0] - 2026-12-30
 
 Milestone 04: native-PC combat prototype. The Test Range gains a gated west-side combat yard with three patrolling
@@ -133,7 +293,7 @@ errors.
 
 ### Verified
 
-- `tools/run_tests.ps1` (+ `-WithVisualCapture` full run, see [TESTING.md](TESTING.md) section 7.1): unit tests **114
+- `tools/run_tests.ps1` (+ `-WithVisualCapture` full run, see [TESTING.md](TESTING.md) section 8.1): unit tests **114
   run / 0 failed** (17 + 2 + 14 + 19 + 9 + 14 + 8 + 9 + 22); integration smoke **311 checks / 0 failed**; windowed
   capture wrote **13 PNGs at 1280x720** plus `perf_native.json`. As in v0.2.0, the headless smoke run prints the
   engine's `WARNING: 1 ObjectDB instance was leaked at exit` (one `RefCounted`; also on the v0.2.0 baseline) on stderr,

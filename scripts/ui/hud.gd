@@ -57,8 +57,10 @@ const DANGER_COLOR := Color(1.0, 0.42, 0.36, 1.0)
 @onready var _health_bar: ProgressBar = $Root/HealthPanel/HealthBox/HealthRow/HealthBar
 @onready var _health_value: Label = $Root/HealthPanel/HealthBox/HealthRow/HealthValue
 @onready var _health_state_label: Label = $Root/HealthPanel/HealthBox/HealthStateLabel
+@onready var _coop_label: Label = $Root/InfoPanel/InfoBox/CoopLabel
 
 var _refresh_timer: float = 0.0
+var _coop_text: String = ""
 var _mode: String = ""
 var _displayed_speed_kmh: float = 0.0
 var _displayed_gear: String = "N"
@@ -96,7 +98,13 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	if _enter_prompt == null:
 		return
-	var player := get_tree().get_first_node_in_group("player") as PlayerController
+	_update_coop_label()
+	# Co-op: always show the local player; solo keeps the original group lookup.
+	var player: PlayerController = null
+	if NetworkSession.is_online():
+		player = NetworkSession.get_local_player()
+	else:
+		player = get_tree().get_first_node_in_group("player") as PlayerController
 	if player == null:
 		_apply_on_foot(null, null)
 		return
@@ -107,7 +115,31 @@ func refresh() -> void:
 		_apply_on_foot(player, player.get_nearby_vehicle())
 
 
+## Shows "CO-OP · MODE · n/3 · NAME / NAME" while a session is active and
+## hides the line in solo play.
+func _update_coop_label() -> void:
+	if not NetworkSession.is_online():
+		_coop_text = ""
+		_coop_label.visible = false
+		_coop_label.text = ""
+		return
+	var names := NetworkSession.get_roster_names()
+	_coop_text = "CO-OP  ·  %s  ·  %d/%d  ·  %s" % [
+		NetworkSession.get_mode_name(), names.size(), NetRules.MAX_PLAYERS, " / ".join(names)
+	]
+	_coop_label.text = _coop_text
+	_coop_label.visible = true
+
+
 # --- Read-only accessors for tests and telemetry ---------------------------------
+
+func get_coop_text() -> String:
+	return _coop_text
+
+
+func is_coop_label_visible() -> bool:
+	return _coop_label.visible
+
 
 func get_mode() -> String:
 	return _mode

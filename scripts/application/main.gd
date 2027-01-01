@@ -38,8 +38,13 @@ func _ready() -> void:
 
 	_main_menu.play_pressed.connect(_on_play_pressed)
 	_main_menu.quit_pressed.connect(_on_quit_pressed)
+	_main_menu.host_pressed.connect(_on_host_pressed)
+	_main_menu.join_pressed.connect(_on_join_pressed)
 	_pause_menu.resume_pressed.connect(_resume_game)
 	_pause_menu.quit_to_menu_pressed.connect(_on_quit_to_menu_pressed)
+	NetworkSession.session_started.connect(_on_network_session_started)
+	NetworkSession.join_failed.connect(_on_network_join_failed)
+	NetworkSession.session_ended.connect(_on_network_session_ended)
 
 	_loading_screen.visible = false
 	_hud.visible = false
@@ -83,9 +88,16 @@ func _process(_delta: float) -> void:
 
 
 func _on_play_pressed() -> void:
+	if _is_loading or NetworkSession.is_online() or NetworkSession.is_joining():
+		return
+	_main_menu.set_coop_status("")
+	_start_gameplay(DEFAULT_GAMEPLAY_KEY)
+
+
+## Loads the gameplay world registered under [param key].
+func _start_gameplay(key: String) -> void:
 	if _is_loading:
 		return
-	var key: String = DEFAULT_GAMEPLAY_KEY
 	var scene: Dictionary = GAMEPLAY_SCENES[key]
 	# Single-threaded web builds have no worker threads, so they use the
 	# inline loader instead of ResourceLoader's threaded request.
@@ -93,7 +105,59 @@ func _on_play_pressed() -> void:
 	_begin_loading(scene["path"], scene["title"], synchronous)
 
 
+# --- Co-op session flow (Milestone 05) ---------------------------------------------
+
+func _on_host_pressed(_address: String, port: int, player_name: String) -> void:
+	if _is_loading or NetworkSession.is_online() or NetworkSession.is_joining():
+		return
+	var err := NetworkSession.host_game(port, player_name, DEFAULT_GAMEPLAY_KEY)
+	if err != OK:
+		_main_menu.set_coop_controls_enabled(true)
+		_main_menu.set_coop_status("HOST FAILED — could not open port %d (error %d)." % [port, err], true)
+		return
+	_main_menu.set_coop_controls_enabled(false)
+	_main_menu.set_coop_status("HOSTING on port %d — waiting for up to 2 players..." % port)
+	_start_gameplay(DEFAULT_GAMEPLAY_KEY)
+
+
+func _on_join_pressed(address: String, port: int, player_name: String) -> void:
+	if _is_loading or NetworkSession.is_online() or NetworkSession.is_joining():
+		return
+	var err := NetworkSession.join_game(address, port, player_name)
+	if err != OK:
+		_main_menu.set_coop_controls_enabled(true)
+		_main_menu.set_coop_status("JOIN FAILED — could not start the connection (error %d)." % err, true)
+		return
+	_main_menu.set_coop_controls_enabled(false)
+	_main_menu.set_coop_status("Connecting to %s:%d..." % [address, port])
+
+
+func _on_network_session_started(world_key: String, _slot: int) -> void:
+	if _is_loading or GameManager.is_in_gameplay():
+		return
+	if not GAMEPLAY_SCENES.has(world_key):
+		NetworkSession.end_session()
+		_main_menu.set_coop_controls_enabled(true)
+		_main_menu.set_coop_status("JOIN FAILED — host chose an unknown world '%s'." % world_key, true)
+		return
+	_start_gameplay(world_key)
+
+
+func _on_network_join_failed(reason: String) -> void:
+	_main_menu.set_coop_controls_enabled(true)
+	_main_menu.set_coop_status("JOIN FAILED — %s" % reason, true)
+
+
+func _on_network_session_ended(reason: String) -> void:
+	var was_active := GameManager.is_in_gameplay() or _is_loading or GameManager.state == GameManager.State.LOADING
+	if was_active:
+		_return_to_main_menu()
+	if not reason.is_empty():
+		_main_menu.set_coop_status(reason, true)
+
+
 func _on_quit_pressed() -> void:
+	NetworkSession.end_session()
 	get_tree().quit()
 
 
@@ -154,6 +218,10 @@ func _finish_loading(packed: PackedScene) -> void:
 	var world := packed.instantiate()
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_world_root.add_child(world)
+	# Co-op: once the world exists, start player/vehicle/combat replication
+	# (and on the host tell already-connected clients to load it too).
+	if NetworkSession.is_online():
+		NetworkSession.attach_world(world as Node3D)
 
 	_loading_screen.set_progress(1.0)
 	_loading_screen.visible = false
@@ -169,6 +237,12 @@ func _fail_loading(message: String) -> void:
 	push_error(message)
 	_is_loading = false
 	_threaded_load_active = false
+	if NetworkSession.is_online() or NetworkSession.is_joining():
+		# Ending the session routes through _on_network_session_ended, which
+		# returns to the main menu and hides the loading screen.
+		NetworkSession.end_session()
+		_main_menu.set_coop_status(message, true)
+		return
 	_loading_screen.show_error(message)
 	await get_tree().create_timer(2.5).timeout
 	if GameManager.state != GameManager.State.LOADING:
@@ -180,6 +254,8 @@ func _fail_loading(message: String) -> void:
 
 
 func _clear_world() -> void:
+	if NetworkSession.is_online():
+		NetworkSession.detach_world()
 	for child in _world_root.get_children():
 		_world_root.remove_child(child)
 		child.queue_free()
@@ -207,6 +283,9 @@ func _resume_game() -> void:
 
 func _return_to_main_menu() -> void:
 	get_tree().paused = false
+	_is_loading = false
+	_threaded_load_active = false
+	_loading_screen.visible = false
 	_pause_menu.close()
 	_debug_overlay.set_enabled(false)
 	_hud.visible = false
@@ -214,3 +293,5 @@ func _return_to_main_menu() -> void:
 	GameManager.release_mouse()
 	GameManager.set_state(GameManager.State.MAIN_MENU)
 	_main_menu.open()
+	# Leaving gameplay ends any co-op session (the host notifies its clients).
+	NetworkSession.end_session()

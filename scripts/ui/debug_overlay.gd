@@ -57,7 +57,11 @@ func _refresh() -> void:
 		],
 	])
 
-	var player := get_tree().get_first_node_in_group("player") as PlayerController
+	var player: PlayerController = null
+	if NetworkSession.is_online():
+		player = NetworkSession.get_local_player()
+	else:
+		player = get_tree().get_first_node_in_group("player") as PlayerController
 	if player != null:
 		var position := player.global_position
 		lines.append("")
@@ -107,6 +111,13 @@ func _refresh() -> void:
 			lines.append("Steer          %.2f rad   Handbrake %s" % [
 				vehicle.get_wheel_steer_angle(), "yes" if vehicle.is_handbrake_active() else "no",
 			])
+
+	if NetworkSession.is_online():
+		lines.append("")
+		lines.append("NETWORK")
+		lines.append("Mode           %s   Slot %d" % [NetworkSession.get_mode_name(), NetworkSession.get_local_slot()])
+		lines.append("Peers          %d / %d" % [NetworkSession.roster.size(), NetRules.MAX_PLAYERS])
+		lines.append("Roster         %s" % " / ".join(NetworkSession.get_roster_names()))
 
 	_label.text = "\n".join(lines)
 

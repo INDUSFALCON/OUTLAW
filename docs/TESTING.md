@@ -5,17 +5,22 @@ What is tested, how to run it, what was verified, and what still needs a human o
 > **Platform direction (2026-12-29): native PC only.** Windows x86_64 is the only supported target. The web checks from
 > v0.1.0 are kept below as a historical record only; the web export is legacy and unmaintained.
 >
-> **Current status: v0.3.0** (Milestone 04, combat prototype). Figures in sections 3-5 and 7.1 describe the v0.3.0
-> tree; numbers from earlier milestones are noted only where they help show growth or as a historical record.
+> **Current status: v0.4.0** (Milestone 05, three-player LAN co-op networking prototype). Figures in sections 3-6
+> and 8.1 describe the v0.4.0 tree; numbers from earlier milestones are noted only where they help show growth or as
+> a historical record. Milestone 05 scope note: `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md`
+> are not in the repository and the M05 direction question was not answered, so v0.4.0 verifies a designed **LAN
+> co-op networking prototype** with the limits listed in [ARCHITECTURE.md](ARCHITECTURE.md) section 7.7 and in 8.3
+> below.
 
 ## 1. Test layers
 
 | Layer | Location | Runs in | What it proves |
 | --- | --- | --- | --- |
-| Unit tests | `tests/unit/*.gd` via `tests/test_runner.gd` | Godot `--headless` script (a few seconds) | Pure logic: state transitions, signal rules, GameManager state machine, vehicle damage rules, traffic path/obstacle follower, vehicle exit selection, weapon ammo/reload rules, health pool, spread/falloff ballistics, enemy state machine |
-| Integration smoke test | `tests/integration/smoke_flow.tscn` + `.gd` | Godot `--headless --fixed-fps 60` (roughly 10-15 seconds) | The real `main.tscn` boots and the whole menu -> loading -> gameplay -> pause -> quit flow works, plus real physics locomotion, traffic autopilot/obstacle stop, vehicle enter/drive/steer/brake/reverse/handbrake/reset/exit, crash damage and wrecking, a traffic-vs-parked collision, on-foot combat (aim, fire, reload, weapon switch, yard activation/clear, damage, death/respawn/regeneration, dormant-guard wake), and both loading paths |
-| Visual capture | `tests/visual/capture_screens.tscn` + `.gd` | Windowed desktop session (under a minute) | Every screen renders correctly; saves 13 PNGs and `perf_native.json` to `artifacts/screenshots/` |
-| Manual PC QA | Checklist in section 6 | Source run and the exported `ProjectOutlaw.exe` | Real keyboard/mouse feel, pointer capture, driving and combat feel, real Windows build behaviour, visuals |
+| Unit tests | `tests/unit/*.gd` via `tests/test_runner.gd` | Godot `--headless` script (a few seconds) | Pure logic: state transitions, signal rules, GameManager state machine, vehicle damage rules, traffic path/obstacle follower, vehicle exit selection, weapon ammo/reload rules, health pool, spread/falloff ballistics, enemy state machine, network rules (`NetRules`: slots, names, port, address, spawns, flags, pellet clamping) and replica health setters (`HealthPool.sync_health`, `VehicleDamage.sync_health`) |
+| Integration smoke test | `tests/integration/smoke_flow.tscn` + `.gd` | Godot `--headless --fixed-fps 60` (roughly 10-15 seconds) | The real `main.tscn` boots and the whole menu -> loading -> gameplay -> pause -> quit flow works, plus real physics locomotion, traffic autopilot/obstacle stop, vehicle enter/drive/steer/brake/reverse/handbrake/reset/exit, crash damage and wrecking, a traffic-vs-parked collision, on-foot combat (aim, fire, reload, weapon switch, yard activation/clear, damage, death/respawn/regeneration, dormant-guard wake), and both loading paths - all solo (offline) |
+| Network integration test | `tests/network/net_peer.tscn` + `.gd` via `tools/run_network_test.ps1` | Four headless Godot peers on loopback, real time (roughly 30-60 seconds, 120 s orchestrator timeout) | The real `main.tscn` in host + two clients + a rejected fourth peer: LAN session creation/join, roster/slots/spawns, 3-player cap and protocol rejection, remote proxies on every peer, player movement replication, vehicle enter/occupied-car rejection/remote driving/exit, client shot submission and host-resolved guard damage, routed player damage, death/respawn, encounter replication/`CLEARED`, leave, local pause, and host quit-to-menu |
+| Visual capture | `tests/visual/capture_screens.tscn` + `.gd` | Windowed desktop session (under a minute) | Every solo screen renders correctly; saves 13 PNGs and `perf_native.json` to `artifacts/screenshots/`. No co-op capture is taken (co-op is covered headlessly by the network test) |
+| Manual PC QA | Checklist in section 7 | Source run and the exported `ProjectOutlaw.exe` | Real keyboard/mouse feel, pointer capture, driving and combat feel, human LAN co-op sessions, real Windows build behaviour, visuals |
 
 There is no third-party test framework or addon. `tests/test_suite.gd` provides `check_true`, `check_false`,
 `check_equal`, `check_approx`; `tests/test_runner.gd` lists suites in `SUITE_PATHS`, runs every `test_*` method on a
@@ -24,8 +29,11 @@ fresh instance, prints PASS/FAIL per test and exits 1 if anything failed. Add ne
 ## 2. Running the automated checks
 
 ```powershell
-# Everything headless (unit + integration smoke) with a pass/fail summary and proper exit code
+# Everything headless (unit + integration smoke + 4-peer network test) with a pass/fail summary and exit code
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1
+
+# Headless without the network test (unit + smoke only)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -SkipNetwork
 
 # Also run the windowed capture (briefly opens a game window; needs a desktop session)
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -WithVisualCapture
@@ -33,10 +41,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -WithVis
 # Individual groups
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -SkipIntegration
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -SkipUnit
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -SkipUnit -SkipIntegration -WithVisualCapture
+
+# Network test alone (options: -Godot <path>, -Port <n> default 27015, -TimeoutSeconds <n> default 120)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_network_test.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_network_test.ps1 -Port 27015 -TimeoutSeconds 120
 ```
 
 `-Godot <path>` (or `$env:GODOT_BIN`) selects the engine executable; otherwise the script tries the pinned local
 install and then `godot` on `PATH`.
+
+The network test launches four independent Godot processes (host, bravo, charlie, reject) against the real
+`main.tscn` on loopback (`127.0.0.1`). It needs UDP ports `Port` (hosting) and `Port + 1` free; the reject peer probes
+`Port + 1` as a dead port. Peers coordinate through flag files in `artifacts/network_test/flags/` and each peer's
+stdout/stderr is captured under `artifacts/network_test/logs/<role>.{out,err}.log` (both git-ignored). Each peer has
+an 85 s watchdog and an `abort` fail-fast flag; the orchestrator fails the run if a peer times out, exits non-zero,
+reports failures or misses its `RESULT` line. No `--fixed-fps` is used - the four processes run in real time.
 
 Direct commands, equivalent to what the script runs:
 
@@ -55,7 +75,7 @@ $godot = 'G:\Tools\Godot\4.8-stable\Godot_v4.8-stable_win64_console.exe'
 
 All commands return exit code 0 on success and 1 on failure.
 
-## 3. Unit test coverage (114 tests, 9 suites)
+## 3. Unit test coverage (123 tests, 10 suites)
 
 `tests/unit/test_player_state_machine.gd` (17 tests):
 
@@ -158,6 +178,32 @@ All commands return exit code 0 on success and 1 on failure.
 - hearing a stimulus alerts only unaware states (patrol/search/return) and never interrupts attack or retreat
 - taking damage from patrol turns the guard toward the attacker; taking damage in alert restarts the reaction timer;
   damage without a source keeps the last known position
+
+`tests/unit/test_session_rules.gd` (9 tests, new in v0.4.0):
+
+- **`next_free_slot`:** empty roster -> slot 0, `[0]` -> 1, `[0, 2]` fills the gap with 1, `[0, 1, 2]` -> -1,
+  `[1, 2]` reuses slot 0; `MAX_PLAYERS == 3`
+- **`sanitize_player_name`:** blank/whitespace falls back to `OUTLAW`; surrounding whitespace trimmed; control
+  characters removed (`BAD\nNAME\t!` -> `BADNAME!`); truncated to 16 chars with trailing spaces trimmed after
+  truncation; normal names preserved
+- **port validation/parsing:** 0, 1023, 65536 and negative rejected; 1024, 27015 and 65535 accepted; `parse_port`
+  accepts plain/padded integer text and rejects out-of-range, non-numeric, empty and fractional text with -1
+- **address validation:** `127.0.0.1`, padded `localhost` and LAN IPv4 accepted; empty/blank, embedded space, embedded
+  control character and over-long (> 64) addresses rejected
+- **spawn points/transforms:** one spawn per slot (3), all distinct, `y = 0.05`, near the south start area;
+  `spawn_transform` carries the slot position with identity basis; negative and large slots clamp to first/last
+- **state flags:** each of dead/driving/aiming/moving/sprinting packs to its bit, all five pack to 31, `flags_has`
+  reads set bits and reports unset bits/zero as false
+- **pellet clamping:** zero and sub-half-length directions dropped; kept directions normalized (`(3,4,0)` ->
+  `(0.6,0.8,0)`); capped to the weapon pellet budget and to the hard `MAX_PELLETS` (16); zero budget and empty input
+  yield nothing; a `NAN` component is dropped; length 0.51 (just above minimum) kept
+- **`HealthPool.sync_health`:** overwrites health and emits `health_changed` once; unchanged value emits nothing;
+  zero marks the pool dead without emitting `died`; a synced-dead pool ignores `apply_damage`; clamps to max and to
+  zero (negative); revives the dead flag when positive health returns; respects a custom 80 max and ratio
+- **`VehicleDamage.sync_health`:** overwrites engine/body pools with one `health_changed`; unchanged value emits
+  nothing; zero engine disables the engine once (repeated dead-engine sync does not re-emit); zero body wrecks and
+  emits `wrecked` once while restoring the engine; values clamp to max and make the car drivable again; negative
+  values clamp to zero and re-fire the one-shot engine/wreck transitions
 
 ## 4. Integration smoke test coverage (311 checks)
 
@@ -277,9 +323,10 @@ Checks are grouped by phase:
    Guard A; one pistol shot hits the dormant guard (60 -> 36 hp), the encounter becomes `ACTIVE`, and all three guards
    have engagement enabled and are alerted (3/3).
 
-It also prints a headless telemetry snapshot (nodes, static memory, and zeroes for rendering monitors, which need a
-display). Last recorded headless snapshot (v0.3.0 final run): `nodes=334 static_mem=61.9 MB video_mem=0.0 MB fps=1068
-draw_calls=0 primitives=0`.
+The smoke test runs **solo** (no network session) and is unchanged by v0.4.0's co-op additions except for the extra
+menu/HUD/autoload nodes. It also prints a headless telemetry snapshot (nodes, static memory, and zeroes for rendering
+monitors, which need a display). Last recorded headless snapshot (v0.4.0 full run): `nodes=354 static_mem=63.3 MB
+video_mem=0.0 MB fps=3092 draw_calls=0 primitives=0`.
 
 Notes:
 
@@ -291,7 +338,8 @@ Notes:
   NEXT physics tick. One-shot actions (semi-auto shots, reload, weapon switch, respawn settle) therefore hold the
   action for two physics ticks via `_press_physics_action()`; real input events do not have this delay.
 - A single-run `--headless --check-only --script <file>` is not a useful check here because the script refers to
-  autoloads (`GameManager`, `EventBus`) that only exist when the project runs; use the test runner instead.
+  autoloads (`GameManager`, `EventBus`, `NetworkSession`) that only exist when the project runs; use the test runner
+  instead.
 - `--headless` with `--fixed-fps` still runs physics at 60 ticks per simulated second, which is what the speed
   assertions rely on.
 - Vehicle physics is tuned for automated determinism in the headless fixed-step run; values may differ slightly in a
@@ -300,7 +348,43 @@ Notes:
   (quiet corner, gateway, respawn) and fire with synthetic `shoot` presses; aim is set through the same
   `look_at_point()` entry point the mouse uses.
 
-## 5. Visual capture (`tests/visual/capture_screens.gd`)
+## 5. Network integration coverage (339 checks)
+
+`tests/network/net_peer.gd` (attached to `tests/network/net_peer.tscn`) is one headless peer process launched and
+supervised by `tools/run_network_test.ps1`. The test runs the **real** `main.tscn` and drives it through the real
+menu co-op panel (fields, buttons, host/join signals, status line) and real input actions - not a mock transport.
+All figures below are from the v0.4.0 full run (`artifacts/network_test/logs/*.out.log`):
+
+| Role | Name | Checks | Covers |
+| --- | --- | --- | --- |
+| `host` | ALPHA (slot 0) | 104 | boot/menu defaults and offline state; hosting on `--port` and entering the Test Range; roster/`HUD CO-OP · HOST · n/3 · ...`/F3 `NETWORK` block; proxies `RemotePlayer_<peer>` for BRAVO and CHARLIE at their slot spawns; 4th peer (ECHO) cleanly rejected while the roster stays at 3; BRAVO's proxy walking forward (replicated distance > 2 m); BRAVO's car enter request accepted (index 0, host car driven by the BRAVO proxy, host itself not driving); CHARLIE's proxy walks to the watch spot and stays on foot; BRAVO driving the car from 30 Hz drive input (host car moves > 2 m, peak speed > 2 m/s, upright, no damage, proxy rides the seat); BRAVO's exit request (car empty, proxy on foot off the seat, car enterable again); encounter activates when BRAVO's proxy steps into the yard (3/3 guards alerted); Guard A 60 -> 36 hp from BRAVO's submitted shot; routed 30 hp damage reaches the proxy (health drop 29-31); lethal routed damage -> proxy dead -> respawn alive at slot 1 with full health; all guards dead -> `CLEARED` + HUD; CHARLIE leaving (roster 2, one proxy, HUD 2/3); local pause while hosting; quit to menu ends the session (menu reset to default status, world/proxies cleared) and BRAVO sees the host end it |
+| `reject` | ECHO | 31 | menu validation before any session (`INVALID PORT — use 1024-65535.` for non-numeric and out-of-range port text, `INVALID ADDRESS — enter a host name or IP address.` for blank/invalid address); joining a dead port (`Port + 1`) fails within 8 s with `JOIN FAILED — ...` and re-enables the controls with the session offline and no world; joining the full 3-player session shows `Connecting ...`, is rejected with the exact full-session message within 8 s, and leaves the peer offline on the menu with controls enabled, no roster/world/HUD; HUD co-op label stays hidden after both failures |
+| `bravo` | BRAVO (slot 1) | 126 | menu field entry and `Connecting to ...` status while `JOINING`; join accepted -> loads the Test Range at slot 1; HUD `CO-OP · CLIENT · 2/3 ...` then `3/3` after CHARLIE joins; host proxy `RemotePlayer_1` and CHARLIE's proxy at their slot spawns; local movement replicated (walked > 2.5 m, host confirms); parked car is an empty network index 0 replica; walking to the car, prompt, and enter request accepted -> local player is confirmed driver, hidden, capsule off, riding the seat anchor, chase camera active/current, on-foot camera released, HUD driving mode (`Vantage S4`, `N`, `0 km/h`); replicated driving (moves forward, gear `D`, HUD speed tracks within 1 km/h); exit request restores visible on-foot state, on-foot camera, collision and prompt; encounter replica turns `ACTIVE` with 3 guards and HUD `ACTIVE ... 3/3`; loadout starts Vanguard P9 12/48; a client shot is resolved by the host and the guard replica drops 60 -> 36 hp while local ammo/HUD track the shots fired; host-routed 30 damage drops local health to 70 hp with HUD `70 / 100`, `HURT`; lethal routed damage -> `DEAD` 0 hp, `0 / 100`, respawn countdown, `DOWN` weapon status, movement ignored; respawn at 100 hp, `IDLE`, slot 1 spawn, collision/model/camera restored, loadout and all three weapons resupplied, HUD `STABLE`; `CLEARED` and HUD replicate; host quits -> client returns to the main menu (unpaused, offline, roster/world cleared) showing `Disconnected from host.` (or `Host ended the session.`) |
+| `charlie` | CHARLIE (slot 2) | 78 | menu field entry and `Connecting ...`; joins as slot 2; host and BRAVO proxies at their spawns; HUD `3/3` client label; watches BRAVO's proxy walk (replicated > 1.5 m) while host proxy and local player stay put; at the watch spot, out of range of the parked car; pressing interact there does nothing; an enter request for the occupied car is sent but rejected by the host (CHARLIE stays on foot, BRAVO's proxy stays driver, HUD on foot without prompt); observes the car replica drive forward (> 1.5 m, peak > 0.8 m/s) and BRAVO exit (replica vacated, car enterable again); sees guard A replica 60 -> 36 after BRAVO's shot; sees BRAVO's proxy dead after lethal damage and respawned at slot 1 with full health; sees `CLEARED` in the encounter and HUD; local pause while a client, then quit to menu -> offline menu (default status, world/proxy cleared) |
+
+**Total: 4 peers, 339 checks, 0 failures**, all four exit 0. Edge and failure paths covered by the test: a fourth
+joiner on a full session, a dead/unreachable port, menu validation errors, entering a car another player drives,
+leaving mid-session, host quitting while clients are in-game, a client dying and respawning, and a local pause in
+both host and client roles. Not covered by the automated network test: protocol-version mismatch rejection (the
+constant is shared by the single build; `_hello` compares `protocol != NetRules.PROTOCOL_VERSION`), non-finite/hostile
+packet payloads, real network/firewall conditions, human-driven sessions, and co-op inside the exported exe.
+
+How the peers are driven and synchronised:
+
+- The orchestrator creates `artifacts/network_test/flags` and `artifacts/network_test/logs`, clears old files, starts
+  the four peers with `--headless --path . res://tests/network/net_peer.tscn -- --role=<r> --name=<NAME>
+  --port=<port> --probe-port=<port+1> --flagdir=<dir>` (no `--fixed-fps`; real-time waits only), then polls until
+  all exit or `-TimeoutSeconds` (default 120) elapses.
+- Peers coordinate by writing/reading flag files (`write_flag`, `wait_flag`) rather than relying on stdout ordering:
+  `print()` is block-buffered when redirected, so stdout is only used for the final `RESULT role=... checks=N
+  failures=M` line. On any failed check a peer writes the shared `abort` flag so the other peers stop waiting early
+  and fail fast; each peer also arms an 85 s watchdog that fails the role if the scenario stalls.
+- The script parses each peer's `RESULT` line, prints a per-peer summary and exits 1 if any peer failed, exited
+  non-zero, timed out or missed its result.
+- Freed objects are checked with `not is_instance_valid(node)` / `get_proxy(peer_id) == null`; lambdas in the test
+  capture scalars by value (counters live in a `Dictionary`).
+
+## 6. Visual capture (`tests/visual/capture_screens.gd`)
 
 Windowed run of the real application. It creates `artifacts/screenshots/` and ensures `artifacts/.gdignore` exists so
 Godot's resource scanner and exports ignore captures. It writes:
@@ -329,14 +413,20 @@ the wrecked car before the combat capture, the player has no combat component, o
 `CLEARED` after the staged defeat. Inspect the PNGs after running it; the images are the assertion for layout and
 rendering.
 
-## 6. Manual QA checklist (native Windows)
+## 7. Manual QA checklist (native Windows)
 
 Run this before calling a milestone done. Automated checks cover logic and flow; the items below cover real input and
-the exported build. Items marked *(not yet done by a human)* have not been exercised by a person yet.
+the exported build. Items marked *(not yet done by a human)* have not been exercised by a person yet. The v0.3.0 solo
+items in 7.1 still apply; the v0.4.0 co-op items are listed at the end of 7.1 and in 7.2/7.3.
 
-### 6.1 Source run (editor F5 or CLI `--path .`)
+### 7.1 Source run (editor F5 or CLI `--path .`)
 
 - [ ] Main menu renders, Play has focus, keyboard navigation works, **Quit to Desktop** is visible and closes the app.
+- [ ] Main menu shows the `CO-OP SESSION · LAN · UP TO 3 PLAYERS` panel with fields `OUTLAW` / `127.0.0.1` / `27015`,
+      buttons `HOST CO-OP SESSION` / `JOIN SESSION`, the default status hint and the `BUILD 0.4.0 ... CO-OP
+      NETWORKING PROTOTYPE` footer; layout is readable at 1280x720 and when maximised. *(not yet done by a human)*
+- [ ] Entering a bad port or blank address shows the red `INVALID PORT — ...` / `INVALID ADDRESS — ...` status and stays
+      on the menu. *(not yet done by a human)*
 - [ ] Play shows the loading screen and enters the Test Range with HUD and player visible; the mouse cursor is captured.
 - [ ] Walk in all four directions relative to the camera; character model turns toward movement.
 - [ ] Sprint and jump; land on the crate steps, the ramp and the platform. Walk into the barrier at the range centre
@@ -383,8 +473,47 @@ the exported build. Items marked *(not yet done by a human)* have not been exerc
       *(not yet done by a human)*
 - [ ] Gamepad combat: right trigger fires, left trigger aims, top face button (Y / Triangle) reloads, D-pad cycles
       weapons. *(not yet tested on physical hardware)*
+- [ ] **Co-op on one PC (2-3 source instances):** launch the project in three Godot instances (`--path .`); in one
+      press `HOST CO-OP SESSION` (HUD shows `CO-OP · HOST · 1/3 · OUTLAW` and the host loads the Test Range at once);
+      in the other two press `JOIN SESSION` with `127.0.0.1` and port `27015` (HUD shows `CO-OP · CLIENT · 2/3` then
+      `3/3` with the roster names in slot order). Confirm each peer sees the other players as figures that move
+      smoothly, walking uses allocated slot spawns, and F3 shows the `NETWORK` block with mode/slot/peers/roster.
+      *(not yet done by a human)*
+- [ ] Enter the parked car from one client: it appears driven on the host and the other client (hidden driver, car
+      moves with replicated physics), the client sees the chase camera and driving HUD, a second player cannot enter
+      the occupied car, and exiting places the driver beside the car on every peer. *(not yet done by a human)*
+- [ ] Walk into the west yard from a client: the encounter turns `ACTIVE` on all peers, guards chase/shoot the
+      nearest visible player, a client's shots damage guards (hit marker predicted locally, guard health bar updates
+      on all peers), a client taking guard fire sees its own health drop and HUD state change, death shows the
+      respawn countdown and respawns at that client's slot spawn, and clearing all guards shows `CLEARED` everywhere.
+      *(not yet done by a human)*
+- [ ] A fourth instance joining the full session is rejected with `JOIN FAILED — Session is full (3 players max).`
+      and returns to a usable menu. *(not yet done by a human)*
+- [ ] While hosting, quit to menu (or close the window): the clients return to the main menu with a disconnect status
+      and usable controls. While a client, leave via pause -> Quit to menu: the host and remaining client see that
+      player disappear and the vehicle it drove become empty. *(not yet done by a human)*
+- [ ] Pause on the host while a client keeps playing: only the host's own view freezes (documented local-only pause).
+      *(not yet done by a human)*
 
-### 6.2 Windows release build
+### 7.2 LAN co-op checklist (human, 2-3 PCs)
+
+Not yet exercised by a human on real hardware - the automated test runs all four peers headlessly on loopback.
+
+- [ ] Two or three Windows PCs on the same LAN, all running the same build (source or exported exe; note the source
+      version and the exported version share protocol 1).
+- [ ] Host PC: Windows Firewall prompted to allow the app on private networks (or UDP 27015 allowed); host shows
+      `HOSTING on port 27015 — waiting for up to 2 players...` and plays normally.
+- [ ] Client PCs enter the host's LAN IPv4 address (for example `192.168.1.20`) and port `27015`, join within a few
+      seconds, and see the host and each other's proxies moving smoothly with acceptable latency on LAN.
+- [ ] A wrong address shows `JOIN FAILED — Could not reach host at <addr>:<port>.` (or times out after 6 s with
+      `Connection timed out.`) and re-enables the controls; a second host on the same port shows `HOST FAILED — ...`.
+- [ ] A peer running a different build/protocol is rejected with the protocol-mismatch reason.
+- [ ] Full co-op loop over LAN: walk together, one client drives the parked car with a passenger observing, yard
+      fight from two positions, guard damage and player damage/respawn, cleared yard, client leaves, host quits.
+- [ ] Rough feel check: client driving latency, proxy interpolation smoothness, hit-marker accuracy versus guard
+      health on the host, and whether any firewall/NAT/router configuration is needed on the test network.
+
+### 7.3 Windows release build
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1
@@ -399,21 +528,45 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1
 - [ ] The combat flow (aim, fire, reload, weapon switch, yard activation/clear, damage/respawn) works in the exported
       build exactly as in the source run. *(not yet done by a human in the exported build; automated checks cover the
       source run)*
+- [ ] Host and join a co-op session from the exported exe (two or three runs on one PC over `127.0.0.1`, or across a
+      LAN): the menu co-op panel, lobby-free immediate host load, client join, HUD co-op line, proxy movement, car
+      enter/drive, combat replication and host quit/disconnect work as in the source run. *(not yet done by a human;
+      the exported exe v0.4.0 was only booted with `--headless --quit`)*
 - [ ] The process exits cleanly when quitting.
 - [ ] Any antivirus/SmartScreen prompt is noted (the build is unsigned).
 
-### 6.3 Legacy web build (retired, optional)
+### 7.4 Legacy web build (retired, optional)
 
 The v0.1.0 web export could be served with `node tools/serve_web.mjs` and opened in a Chromium-based browser. It is no
 longer part of acceptance testing and receives no maintenance. It had one known unverified area: pointer lock / mouse
-look in a normal top-level browser tab. The v0.2.0 vehicle work and v0.3.0 combat work have not been tested on web.
+look in a normal top-level browser tab. The v0.2.0 vehicle work, v0.3.0 combat work and v0.4.0 co-op networking work
+have not been tested on web (the retired web build predates all three; ENet co-op is desktop-only).
 
-## 7. What was verified
+## 8. What was verified
 
-### 7.1 Native checks (maintained, v0.3.0)
+### 8.1 Native checks (maintained, v0.4.0)
 
-Full run on 2026-12-31: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -WithVisualCapture`,
-exit code 0, summary `PASS` for all three steps.
+Full run on 2027-01-01: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1` (headless unit +
+integration smoke + 4-peer network test), exit code 0, summary `PASS` for all three steps.
+
+| Check | How | Result |
+| --- | --- | --- |
+| Unit tests | full run (headless) | **123 tests, 0 failed** across 10 suites (17 + 2 + 14 + 19 + 9 + 14 + 8 + 9 + 22 + 9); new `test_session_rules.gd` passes all 9 tests |
+| Integration smoke test | same full run (headless `--fixed-fps 60`) | **311 checks, 0 failed**, exit 0; solo flow unchanged from v0.3.0 (section 4); headless telemetry `nodes=354 static_mem=63.3 MB video_mem=0.0 MB fps=3092 draw_calls=0 primitives=0` |
+| Network integration test | same full run (`tools/run_network_test.ps1` invoked by the runner) | **4 peers, 339 checks, 0 failures**, all peers exit 0 (host 104, reject 31, bravo 126, charlie 78), no timeouts; coverage in section 5 |
+| Windowed visual capture | separate capture-only run `tools/run_tests.ps1 -SkipUnit -SkipIntegration -SkipNetwork -WithVisualCapture` (exit 0) | **13 PNGs at 1280x720** + `perf_native.json`, exit 0; the main menu (co-op panel/footer) and gameplay HUD captures were visually inspected, the other 11 images were regenerated but not individually reviewed; perf sample (solo run, taken while driving): **1112 fps**, 146 draw calls, 6,694 primitives, 354 nodes, 455 objects, 81.4 MB static memory, 55.6 MB video memory, 3.214 ms process time, 0.678 ms physics; see [PERFORMANCE.md](PERFORMANCE.md) |
+| Windows release export | `tools/export_builds.ps1 -Clean` (default target, release) | Exit 0; `exports/windows/ProjectOutlaw.exe` rebuilt at **v0.4.0**, **104,693,312 bytes** (99.8 MB), FileVersion 0.4.0.0 / ProductVersion 0.4.0, description `Project Outlaw - native PC co-op open-world prototype`; PCK lists 10 scenes, 32 scripts (27 + 5 multiplayer scripts), 1 shader, 4 data resources (1 vehicle + 3 weapons), 1 icon |
+| Windows release build - boot | `exports/windows/ProjectOutlaw.exe --headless --quit` | Exit 0 within 20 s. The exported exe was **only booted headlessly**; windowed launch, gameplay and co-op inside the exported build were **not** exercised this milestone (v0.3.0 source runs and the headless network test cover the same code) |
+| Engine exit warning | Observed in headless smoke, windowed capture, and network peer logs | `WARNING: 1 ObjectDB instance was leaked at exit` (one `RefCounted`) on the three network peers that load the world (host, bravo, charlie; reject has none) and in the smoke/capture runs; Godot's own exit code stays 0 |
+
+v0.4.0 paint/performance context: the capture sample is a single solo run while driving (the capture exercises no
+co-op); compare with v0.3.0's 707-1208 fps range in [PERFORMANCE.md](PERFORMANCE.md). The v0.4.0 build is 50,920 bytes
+larger than v0.3.0's 104,642,392 bytes (5 new multiplayer scripts).
+
+### 8.2 Historical checks
+
+**v0.3.0 native checks (2026-12-31).** Full run: `powershell -NoProfile -ExecutionPolicy Bypass -File
+tools/run_tests.ps1 -WithVisualCapture`, exit code 0, summary `PASS` for all three steps.
 
 | Check | How | Result |
 | --- | --- | --- |
@@ -429,14 +582,12 @@ Earlier v0.3.0-tree capture samples (same tree, before the final run): 1208 fps 
 80.4 MB / 35.2 MB / 1.705 ms / 0.458 ms; 1067 fps / 148 / 6,686 / 441 / 80.1 MB / 33.2 MB / 2.007 ms / 0.387 ms. The
 final full-run JSON: 707 fps / 148 / 6,686 / 441 / 80.1 MB / 47.4 MB / 3.239 ms / 0.847 ms.
 
-Earlier evidence (historical): **v0.2.0** (2026-12-30) - unit tests 57 / 0 across 5 suites, integration smoke 176 / 0,
+Earlier v0.2.0/v0.1.0 evidence: **v0.2.0** (2026-12-30) - unit tests 57 / 0 across 5 suites, integration smoke 176 / 0,
 windowed capture 10 PNGs, Windows release export 104,577,864 bytes at v0.2.0 and launched (menu/gameplay load clicked
 through, driving in the exe not exercised by a human). **v0.1.0** - unit tests 12 / 0, integration 48 / 0, 7 PNGs,
 debug Windows export produced and deleted, Windows release launch.
 
-### 7.2 History: v0.1.0 checks (before the vehicle and combat work)
-
-The v0.2.0 vehicle evidence is summarised in section 7.1. The table below is the older, web-era record.
+**v0.1.0 web-era checks (retired, historical).** The table below is the older, web-era record.
 
 | Check | How | Result |
 | --- | --- | --- |
@@ -450,40 +601,52 @@ The v0.2.0 vehicle evidence is summarised in section 7.1. The table below is the
 Known unverified items from the web era: pointer lock and mouse-look in a real top-level browser (the embedded test
 browser rejected `requestPointerLock`; native mouse-look was verified by injecting `InputEventMouseMotion` in the
 capture), and first-`Esc` behavior when a browser consumes it to release the pointer. Neither is pursued now that web
-is retired. The v0.2.0 vehicle code and v0.3.0 combat code have not been exported or tested for web.
+is retired. The v0.2.0 vehicle, v0.3.0 combat and v0.4.0 co-op code have not been exported or tested for web.
 
-### 7.3 Not yet verified on native PC
+### 8.3 Not yet verified on native PC
 
+- **Real human co-op on a LAN**: every network path has only been exercised by four headless processes on loopback
+  (`127.0.0.1`). Real multi-PC LAN sessions, Windows Firewall prompts, router/switch behaviour, latency/jitter and
+  human co-op feel (movement smoothing, driving latency, aiming at moving proxies) have **not** been verified.
 - **Real human mouse + keyboard driving**: driving feel, steering response, handbrake slide behaviour, chase camera
   orbit/recentre by hand and exit placement by hand have only been exercised through injected input in automated runs,
-  not by a person.
+  not by a person (solo; driving as a co-op client is verified only by the headless network test).
 - **Real human mouse + keyboard combat**: aiming and firing feel, recoil, reload/weapon-switch feel, and reading
   tracers, hit markers and health in motion have only been exercised through injected input in automated runs, not by
   a person.
 - **Physical gamepad input** (on foot, driving, or combat).
-- **Gameplay inside the exported `ProjectOutlaw.exe`**: the v0.3.0 build was launched only (process and window title
-  observed). Loading the Test Range and the vehicle or combat flow in the exported build were not exercised; driving
-  and combat are verified in the source-run smoke test and windowed capture only.
+- **Gameplay inside the exported `ProjectOutlaw.exe`**: the v0.4.0 build was only booted with `--headless --quit`
+  (exit 0 within 20 s); its window, menu, solo gameplay and co-op were not exercised. v0.3.0's exe was only launched
+  (window observed). All gameplay is verified in source runs (smoke test, headless network test, windowed capture).
+- **Co-op visual capture / performance**: there are no co-op screenshots and no co-op performance, bandwidth, latency
+  or jitter measurements; the capture is a solo run (see [PERFORMANCE.md](PERFORMANCE.md)).
+- **Protocol-mismatch rejection with a genuinely different build** and hostile/malformed network payloads: the
+  mismatch string and validation code exist, but the network test runs a single build so it does not trigger a
+  mismatch end-to-end; malformed-packet handling is verified only by unit tests of the pure validators.
 - **Opening the project interactively in the Godot editor GUI** (the project has been loaded, imported, run, tested
   and exported through the Godot CLI).
-- **Launching the debug Windows build** at v0.3.0 (not rebuilt for this milestone; the v0.1.0 one was not run either).
+- **Launching the debug Windows build** at v0.4.0 (not rebuilt for this milestone; the v0.1.0 one was not run either).
 - **Low-end target hardware** (Ryzen 3 1200 / GTX 1650 / 8 GB RAM / HDD) and 1080p rendering performance; see
   [PERFORMANCE.md](PERFORMANCE.md).
 - **Window resizing / fullscreen / multi-monitor / DPI scaling behavior.**
 
-## 8. Known warnings and quirks
+## 9. Known warnings and quirks
 
 | Observation | Status |
 | --- | --- |
-| `WARNING: 1 ObjectDB instance was leaked at exit` after runs that use the threaded loader - the headless smoke test, the raw probe, and the windowed capture in the final full run (seen after `CAPTURE done shots=13`) | Engine-level for our usage (one `RefCounted`); documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 12. Godot's own exit code is 0. Re-check after engine updates |
+| `WARNING: 1 ObjectDB instance was leaked at exit` after runs that use the threaded loader - the headless smoke test, the windowed capture and the host/bravo/charlie network peers (the reject peer that never loads a world has none) | Engine-level for our usage (one `RefCounted`); documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 13. Godot's own exit code is 0. Re-check after engine updates |
+| PowerShell prints a `NativeCommandError` / `RemoteException` wrapper around that stderr warning when Godot's stderr is redirected (`2>&1` or `2>`) | Cosmetic: the wrapper is the leaked-object warning text, not a failed command; the test scripts ignore stderr text and judge the exit code plus the `RESULT` line |
+| Network peer stdout redirected to a file looks empty or truncated while running (and `print()` ordering differs) | `print()` is block-buffered when stdout is redirected; the four peers therefore coordinate through atomic flag files in `artifacts/network_test/flags/` and only print their final `RESULT` line |
+| Client end reason after the host quits may read `Disconnected from host.` instead of `Host ended the session.` | The reliable `_host_closed` notice can race the transport disconnect; both are accepted by the network test and documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 7.2 |
 | Headless telemetry shows `draw_calls=0`, `video_mem=0.0`, `primitives=0` (and a meaningless `fps`) | Expected: headless uses a dummy display; use the windowed capture or in-game F3 overlay for rendering numbers |
 | Traffic collision check ends with the parked car at 0/0 health after being rear-ended at 8.4 m/s | Observed and reported by the smoke test as INFO, not asserted as a tuning goal; damage scales are not tuned for a rear-end from the traffic car yet |
 | `prompt is grounded before jumping` / order-dependent checks | If one fails, earlier failures usually explain it; read the first FAIL line |
 | Full test run log shows `CAPTURE perf` with only the first six shots listed | The printed line is captured right after `06_vehicle_driving.png`; `perf_native.json` is written at the end and lists all 13 shots |
-| Final-run capture sample reads 707 fps while three earlier runs on the same tree read 1067-1208 fps | Run-to-run variance on an uncapped sub-millisecond frame (the stored JSON sample is instantaneous and also shows higher video memory, 47.4 MB); not treated as a regression. All four samples are recorded in [PERFORMANCE.md](PERFORMANCE.md) |
+| v0.3.0 final-run capture sample read 707 fps while three earlier v0.3.0-tree runs read 1067-1208 fps | Historical run-to-run variance on an uncapped sub-millisecond frame; recorded in [PERFORMANCE.md](PERFORMANCE.md). The single v0.4.0 sample reads 1112 fps and is not treated as a like-for-like comparison because only one sample was taken |
+| Network peers must not use `--fixed-fps` | The four peers run in real time; `--fixed-fps` would desynchronise the wall-clock waits and the 30 Hz/20 Hz cadence assumptions of the network test |
 | *(Legacy web)* F3 overlay showed `Static mem 0.0 MB` | `Performance.MEMORY_STATIC` was not reported in the web build; not relevant to native PC |
 
-## 9. Adding tests
+## 10. Adding tests
 
 - **Unit:** add `tests/unit/test_<thing>.gd` extending `res://tests/test_suite.gd` with `test_*` methods, then append
   its path to `SUITE_PATHS` in `tests/test_runner.gd`. Keep logic in pure classes so it can be tested this way.
@@ -492,6 +655,18 @@ is retired. The v0.2.0 vehicle code and v0.3.0 combat code have not been exporte
   For physics bodies, teleport through the body's `_integrate_forces` path (or wait for it to settle) rather than
   writing `global_transform` directly from a test coroutine. For one-shot input actions under `--fixed-fps 60`, hold
   the action for two physics ticks (see `_press_physics_action()`), not one.
+- **Network:** extend `tests/network/net_peer.gd` role coroutines or add a new role in `tools/run_network_test.ps1`
+  (`New-PeerArgs` / the peer table) and add the peer's expected check count / `RESULT` parsing. Peers run the real
+  `main.tscn` headlessly in real time (never `--fixed-fps`), wait for each other with flag files
+  (`write_flag` / `wait_flag` in `--flagdir`, atomic tmp+rename) rather than stdout, and fail fast through the shared
+  `abort` flag. Every new RPC should validate its sender and arguments on the host and be covered by a unit test if
+  the validation is pure (`NetRules`); bump `NetRules.PROTOCOL_VERSION` when the RPC layout changes.
+- **Replica / health checks:** freed nodes and proxies cannot be compared reliably with `!= null` (a freed object
+  reference is not `null` in GDScript); use `not is_instance_valid(ref)` or the null-returning accessors such as
+  `NetworkSession.players.get_proxy(peer_id) == null`. Lambdas capture local scalars by value, so signal counters
+  observed from a lambda must live in a `Dictionary` or an array. GDScript here uses no backslash line continuation.
+- `--headless --check-only --script <file>` is not a reliable syntax check for scripts that reference autoloads
+  (`GameManager`, `EventBus`, `NetworkSession`); run the unit suite or the boot test instead.
 - **Visual:** add a `_snapshot("NN_name.png")` step in `tests/visual/capture_screens.gd` if a new screen or state
   should be reviewed; extend the `_fail()` conditions when the new shot depends on a game state.
 - Never claim a check passed unless it was actually run and its output observed.

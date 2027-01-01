@@ -11,9 +11,13 @@ extends CharacterBody3D
 ## aim/fire/reload/switch handling lives in the child [PlayerCombat] node and
 ## the aim camera blend (shorter spring arm, tighter FOV, shoulder offset).
 ##
-## Multiplayer note: this script is the single-player/local-control version.
-## When networking lands, the host will own movement authority and remote
-## copies will be driven by replicated state instead of this input path.
+## Multiplayer (Milestone 05): the scene's Player node is always the local
+## player. Other peers appear as proxies (RemotePlayer_<peer_id>) that share
+## this script in remote mode: no input, camera or local health; their body
+## interpolates replicated snapshots and their damage is routed to the owner.
+## On a co-op client, entering/exiting a vehicle is requested from the host
+## and the local player stays hidden while the host-authoritative vehicle is
+## driven ([method begin_network_drive] / [method end_network_drive]).
 
 signal damaged(amount: float, remaining: float)
 signal died()
@@ -85,6 +89,20 @@ var _spawn_position: Vector3 = Vector3.ZERO
 var _time_since_damage: float = 0.0
 var _respawn_timer: float = 0.0
 
+# --- Multiplayer (Milestone 05) -------------------------------------------------
+## True for a remote peer's proxy: no input, camera, physics or local damage.
+var _is_remote_proxy: bool = false
+var _remote_peer_id: int = 0
+var _net_target_position: Vector3 = Vector3.ZERO
+var _net_velocity: Vector3 = Vector3.ZERO
+var _net_visual_yaw: float = 0.0
+var _net_flags: int = 0
+var _net_driving: bool = false
+var _net_has_target: bool = false
+## Client only: the local player is hidden and riding a host-authoritative car.
+var _network_driving: bool = false
+var _network_vehicle: VehicleController = null
+
 
 func _ready() -> void:
 	add_to_group("player")
@@ -94,18 +112,35 @@ func _ready() -> void:
 	_base_pivot_position = _camera_pivot.position
 	_camera_pivot.rotation.y = _yaw
 	_spring_arm.rotation.x = _pitch
+	if _is_remote_proxy:
+		# Proxies follow replicated snapshots and never own the view or input.
+		_camera.current = false
+		set_process(false)
+		return
 	_health.died.connect(_on_health_died)
 	EventBus.player_spawned.emit(self)
 
 
 func _exit_tree() -> void:
-	EventBus.player_removed.emit(self)
+	if not _is_remote_proxy:
+		EventBus.player_removed.emit(self)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_dead():
+	if _is_remote_proxy or is_dead():
 		return
 	if event.is_action_pressed("interact"):
+		if NetworkSession.is_client():
+			# Clients ask the host to enter/exit; the host answers with the
+			# authoritative driver state (VehicleSync._driver_changed).
+			if _network_driving:
+				NetworkSession.vehicles.request_exit()
+				get_viewport().set_input_as_handled()
+			elif _vehicle == null:
+				_nearby_vehicle = _find_nearby_vehicle()
+				if _nearby_vehicle != null and NetworkSession.vehicles.request_enter(_nearby_vehicle):
+					get_viewport().set_input_as_handled()
+			return
 		if _vehicle != null:
 			if _try_exit_vehicle():
 				get_viewport().set_input_as_handled()
@@ -131,6 +166,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if _is_remote_proxy:
+		return
 	_update_aim_camera(delta)
 	if _vehicle != null:
 		return
@@ -167,6 +204,9 @@ func _camera_right() -> Vector3:
 
 
 func _physics_process(delta: float) -> void:
+	if _is_remote_proxy:
+		_physics_process_remote(delta)
+		return
 	if _collision_enable_delay > 0:
 		# After exiting, the capsule is only re-enabled once the physics body
 		# has been synced at the exit spot by a move_and_slide tick. Enabling
@@ -188,6 +228,16 @@ func _physics_process(delta: float) -> void:
 	_time_since_damage += delta
 	if _time_since_damage >= REGEN_DELAY and _health.get_health() < _health.get_max_health():
 		_health.heal(REGEN_RATE * delta)
+
+	if _network_driving:
+		if _network_vehicle != null and is_instance_valid(_network_vehicle) and _network_vehicle.get_driver() == self:
+			# Hidden passenger of a host-driven car: ride the seat anchor.
+			global_position = _network_vehicle.get_driver_seat_world()
+			velocity = Vector3.ZERO
+			_state_machine.update(true, Vector3.ZERO, false, false, true)
+			return
+		# The vehicle vanished without an exit message; recover on foot in place.
+		end_network_drive(global_position)
 
 	if _vehicle != null:
 		if not is_instance_valid(_vehicle) or _vehicle.get_driver() != self:
@@ -246,6 +296,145 @@ func _physics_process(delta: float) -> void:
 	_nearby_vehicle = _find_nearby_vehicle()
 
 
+## Remote proxy tick: glide toward the latest replicated state and present the
+## dead / driving / moving look. Nothing here reads local input.
+func _physics_process_remote(delta: float) -> void:
+	if _net_has_target:
+		var distance := global_position.distance_to(_net_target_position)
+		if distance > 8.0 or _net_driving:
+			# A hidden proxy riding a vehicle seat follows the seat exactly so
+			# guard targeting and host checks never see an interpolated lag.
+			global_position = _net_target_position
+		else:
+			global_position = global_position.lerp(_net_target_position, 1.0 - exp(-18.0 * delta))
+	velocity = _net_velocity
+
+	var dead := NetRules.flags_has(_net_flags, NetRules.FLAG_DEAD)
+	var driving := _net_driving
+	_visual.visible = not driving
+	_collision_shape.set_deferred("disabled", driving or dead)
+	if dead and not driving:
+		_visual.position.y = 0.0
+		_visual.rotation = Vector3(0.0, _net_visual_yaw, PI * 0.5)
+	else:
+		_visual.position.y = 0.0
+		_visual.rotation = Vector3(0.0, _net_visual_yaw, 0.0)
+
+	var moving := not dead and not driving and NetRules.flags_has(_net_flags, NetRules.FLAG_MOVING)
+	var sprinting := moving and NetRules.flags_has(_net_flags, NetRules.FLAG_SPRINTING)
+	var aiming := not dead and not driving and NetRules.flags_has(_net_flags, NetRules.FLAG_AIMING)
+	_state_machine.update(
+		not driving, _net_velocity if not driving else Vector3.ZERO, moving, sprinting,
+		driving, dead, false, false, aiming
+	)
+
+
+# --- Multiplayer plumbing ---------------------------------------------------------
+
+## Turns this instance into a remote peer proxy. Must be called before the
+## node enters the tree. [param peer_id] is the owning peer's id (roster key).
+func configure_remote(peer_id: int) -> void:
+	_is_remote_proxy = true
+	_remote_peer_id = peer_id
+	# Proxies follow replicated snapshots instead of move_and_slide, so they never
+	# scan the world for collisions. Staying on the player layer (2) keeps them
+	# visible to enemy sight and shots, while clearing the mask stops a proxy
+	# interpolating across a host-authoritative vehicle from colliding with and
+	# shoving or wrecking it.
+	collision_mask = 0
+
+
+func is_remote_proxy() -> bool:
+	return _is_remote_proxy
+
+
+func get_remote_peer_id() -> int:
+	return _remote_peer_id
+
+
+## Applies one replicated snapshot to a proxy ([PlayerSync] calls this).
+func apply_remote_state(pos: Vector3, vel: Vector3, visual_yaw: float, flags: int, vehicle_index: int, health: float) -> void:
+	if not _is_remote_proxy:
+		return
+	_net_target_position = pos
+	_net_velocity = vel
+	_net_visual_yaw = visual_yaw
+	_net_flags = flags
+	_net_driving = NetRules.flags_has(flags, NetRules.FLAG_DRIVING)
+	# While a remote player drives, the hidden proxy rides the seat anchor so
+	# it reappears at the right place when the driver exits.
+	if _net_driving and vehicle_index >= 0:
+		var vehicle := NetworkSession.vehicles.get_vehicle_by_index(vehicle_index)
+		if vehicle != null:
+			_net_target_position = vehicle.get_driver_seat_world()
+	_net_has_target = true
+	if _health != null:
+		_health.sync_health(health)
+
+
+## Moves the local player to its co-op slot spawn (called once after attach).
+func apply_network_spawn(spawn: Vector3) -> void:
+	global_position = spawn
+	_spawn_position = spawn
+	velocity = Vector3.ZERO
+	_yaw = 0.0
+	_pitch = INITIAL_PITCH
+	_camera_pivot.rotation.y = _yaw
+	_spring_arm.rotation.x = _pitch
+	_visual.rotation = Vector3.ZERO
+	_visual.visible = true
+
+
+## Client: the host confirmed the local player is now driving [param vehicle].
+## The local body is hidden and parked; the vehicle's chase camera takes over.
+func begin_network_drive(vehicle: VehicleController) -> void:
+	if _is_remote_proxy or vehicle == null:
+		return
+	_network_driving = true
+	_network_vehicle = vehicle
+	_vehicle = null
+	_nearby_vehicle = null
+	velocity = Vector3.ZERO
+	_visual.visible = false
+	_collision_enable_delay = 0
+	_collision_shape.set_deferred("disabled", true)
+	global_position = vehicle.get_driver_seat_world()
+	_state_machine.update(true, Vector3.ZERO, false, false, true)
+
+
+## Client: the host placed the local player at [param exit_position]; return to
+## on-foot control there with the normal post-exit collision delay.
+func end_network_drive(exit_position: Vector3) -> void:
+	if _is_remote_proxy or not _network_driving:
+		return
+	_network_driving = false
+	_network_vehicle = null
+	global_position = exit_position
+	velocity = Vector3.ZERO
+	_visual.visible = true
+	_visual.rotation = Vector3(0.0, _visual.rotation.y, 0.0)
+	_collision_enable_delay = 2
+	if _camera != null:
+		_camera.make_current()
+	_state_machine.update(true, Vector3.ZERO, false, false, false)
+
+
+func get_visual_yaw() -> float:
+	return _visual.rotation.y
+
+
+func is_sprinting() -> bool:
+	return _state_machine.current_state == PlayerStateMachine.State.SPRINTING
+
+
+## Exit spot the host would use for this player leaving [param vehicle]; also
+## used host-side to place a remote driver when it exits via request.
+func choose_exit_position(vehicle: VehicleController) -> Vector3:
+	if vehicle == null:
+		return global_position
+	return _choose_exit_vehicle(vehicle)["position"]
+
+
 func _turn_visual_toward(direction: Vector3, delta: float) -> void:
 	# The placeholder model faces -Z, matching Godot's forward convention.
 	var target_yaw := atan2(-direction.x, -direction.z)
@@ -255,8 +444,11 @@ func _turn_visual_toward(direction: Vector3, delta: float) -> void:
 
 # --- Vehicles ------------------------------------------------------------------
 
-## The vehicle currently being driven, or null while on foot.
+## The vehicle currently being driven, or null while on foot. On a co-op client
+## this includes the host-authoritative car the local player is riding in.
 func get_vehicle() -> VehicleController:
+	if _network_driving and _network_vehicle != null and is_instance_valid(_network_vehicle):
+		return _network_vehicle
 	return _vehicle if _vehicle != null and is_instance_valid(_vehicle) else null
 
 
@@ -268,7 +460,9 @@ func get_nearby_vehicle() -> VehicleController:
 
 
 func is_driving() -> bool:
-	return _vehicle != null
+	if _is_remote_proxy:
+		return _net_driving
+	return _vehicle != null or _network_driving
 
 
 func _find_nearby_vehicle() -> VehicleController:
@@ -346,6 +540,13 @@ func _finish_exit(exit_position: Vector3) -> void:
 ## Applies damage while on foot. Driving a vehicle shields the player in this
 ## prototype; dead players ignore further damage.
 func apply_damage(amount: float, _source_position: Vector3 = Vector3.ZERO) -> void:
+	if _is_remote_proxy:
+		# Proxies never own health: the host forwards the hit to the owner
+		# client, which applies it to its own pool and replicates the result.
+		if _health.is_dead() or is_driving() or amount <= 0.0:
+			return
+		NetworkSession.players.route_damage_to_owner(_remote_peer_id, amount, _source_position)
+		return
 	if _health.is_dead() or is_driving() or amount <= 0.0:
 		return
 	var applied := _health.apply_damage(amount)

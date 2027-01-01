@@ -1,9 +1,13 @@
 # Architecture
 
-Status: **v0.3.0** (Milestone 01 foundation + Milestone 02 player-controller core + Milestone 03 vehicle driving
-prototype + Milestone 04 combat prototype).
+Status: **v0.4.0** (Milestone 01 foundation + Milestone 02 player-controller core + Milestone 03 vehicle driving
+prototype + Milestone 04 combat prototype + Milestone 05 three-player LAN co-op networking prototype).
 This document describes what exists in the repository today. Future systems are listed only where they define an
 extension point or a boundary.
+
+> **Milestone 05 scope note:** the referenced `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md`
+> are not present in the repository, so v0.4.0 implements a designed **LAN co-op networking prototype** (section 7)
+> with its limits stated explicitly; it does not claim to match an unseen Milestone 05 spec.
 
 > **Platform direction (2026-12-29): native PC (Windows x86_64) only.** v0.1.0 was built browser-first; the developer
 > has retired the browser-first approach and the web export. This supersedes the browser-first parts of the GDD/TDD and
@@ -18,18 +22,20 @@ extension point or a boundary.
   still need approval. Legacy web code paths must not be extended.
 - **Small, explicit, testable pieces.** Pure logic lives in plain `RefCounted` classes (`PlayerStateMachine`,
   `VehicleDamage`, `VehicleExit`, `TrafficPathFollower`, `WeaponState`, `HealthPool`, `WeaponBallistics`,
-  `EnemyStateMachine`) so it can be unit tested headlessly. Scene-bound scripts gather input and present results.
+  `EnemyStateMachine`, `NetRules`) so it can be unit tested headlessly. Scene-bound scripts gather input and present
+  results.
 - **One owner per concern.** The application root owns screen flow and pause state; `GameManager` stores the
-  high-level state and platform facts; scenes emit intent signals instead of calling each other. A vehicle owns its own
-  driving, damage and driver lifecycle; the player owns where the driver sits and where they step out, plus its health
-  and combat; each guard owns its perception and state execution, and `CombatEncounter` owns only the yard-level
-  lifecycle.
+  high-level state and platform facts; `NetworkSession` owns the co-op session/roster; scenes emit intent signals
+  instead of calling each other. A vehicle owns its own driving, damage and driver lifecycle; the player owns where
+  the driver sits and where they step out, plus its health and combat; each guard owns its perception and state
+  execution, and `CombatEncounter` owns only the yard-level lifecycle. In co-op the host is authoritative for guards,
+  vehicles, the encounter and hit resolution; each peer owns its own player's locomotion, ammo and health (section 7).
 - **Data-driven tuning.** Every handling and durability number for a vehicle archetype lives in a `VehicleData`
   resource, and every damage, spread, magazine, reload and recoil number for a firearm lives in a `WeaponData`
   resource, so new vehicles and weapons are authored as data plus (for vehicles) a scene rather than new code.
-- **Build the technology before the city.** v0.3.0 deliberately ships one blockout range, one character, one drivable
-  sedan, one traffic car, one combat yard with three guards and three firearms. Systems are added as isolated
-  prototypes when they have tests and a place in the frame budget.
+- **Build the technology before the city.** v0.4.0 deliberately ships one blockout range, one character, one drivable
+  sedan, one traffic car, one combat yard with three guards, three firearms and a LAN session for up to three
+  players. Systems are added as isolated prototypes when they have tests and a place in the frame budget.
 
 ## 2. Engine configuration
 
@@ -42,8 +48,8 @@ extension point or a boundary.
 | Viewport | 1920x1080, window override 1280x720, stretch `canvas_items`, aspect `expand` | 1080p target with a comfortable desktop window |
 | Texture import | S3TC/BPTC VRAM compression enabled | Desktop export texture format |
 | Shadows | Atlas size 2048 for directional and positional lights | Limited dynamic shadows; one shadowed sun in the test range |
-| Application version | `0.3.0` | Shown in the main-menu footer and used by the Windows export preset |
-| Autoloads | `GameManager`, `EventBus` | State/platform facts and cross-system events |
+| Application version | `0.4.0` | Shown in the main-menu footer and used by the Windows export preset |
+| Autoloads | `GameManager`, `EventBus`, `NetworkSession` | State/platform facts, cross-system events, co-op session/roster (section 7) |
 
 `project.godot` is saved by the editor. Prefer changing settings in the editor UI; if hand-editing is unavoidable,
 keep diffs minimal and verify with the automated checks.
@@ -53,15 +59,16 @@ keep diffs minimal and verify with the automated checks.
 | Layer | Bit value | Name | Used by |
 | --- | --- | --- | --- |
 | 1 | 1 | `world` | Static level geometry (`StaticBody3D` with mask 0), both camera spring arms (mask 1), the traffic obstacle ray (mask 19), guard vision ray (mask 1) |
-| 2 | 2 | `player` | Player `CharacterBody3D` (layer 2, mask 17 = world + vehicle); collision shape disabled while driving or for two physics ticks after exiting. Enemy shots hit mask 3 (world + player) |
+| 2 | 2 | `player` | Local player `CharacterBody3D` (layer 2, **mask 25 = world + npc + vehicle**, set in `player.tscn`); collision shape disabled while driving, dead or for two physics ticks after exiting. Remote co-op proxies are also layer 2 but **mask 0** (`configure_remote`), so they are seen by guard vision/shots without colliding with cars or the world. Enemy shots hit mask 3 (world + player) |
 | 3 | 4 | `interactable` | Reserved; no objects yet |
 | 4 | 8 | `npc` | `EnemyController` guards (`CharacterBody3D`, layer 8, mask 3 = world + player); the player's hitscan shots hit mask 9 (world + npc) |
-| 5 | 16 | `vehicle` | `VehicleBody3D` (`VehicleController`, layer 16, mask 19 = world + player + vehicle); both sedans in the test range |
+| 5 | 16 | `vehicle` | `VehicleBody3D` (`VehicleController`, layer 16, **mask 17 = world + vehicle**); both sedans in the test range. Players always collide with cars through the player mask 25; remote proxies (mask 0) deliberately do not |
 | 6-8 | 32/64/128 | `hitbox`, `trigger`, `prop` | Reserved; no objects yet |
 
-The exit-placement shape query uses mask 17 (world + vehicle) and excludes the vehicle being left. Guard line-of-sight
-rays test layer 1 only and exclude the guard itself, so guards do not block each other's view; the player is tested
-analytically (range, vision cone, close-awareness radius).
+The exit-placement shape query uses `EXIT_BLOCK_MASK = 17` (world + vehicle) and excludes the vehicle being left. The
+traffic obstacle ray keeps its own mask 19 (world + player + vehicle). Guard line-of-sight rays test layer 1 only and
+exclude the guard itself, so guards do not block each other's view; each candidate player is tested analytically
+(range, vision cone, close-awareness radius).
 
 ## 3. Runtime structure
 
@@ -75,7 +82,11 @@ Autoloads are created before the main scene:
   `player_spawned(player)`, `player_removed(player)`, `game_paused(paused)` and `gunshot_fired(shooter, origin, end,
   hit, loudness)`. Keep this list small; prefer direct parent/child signals for local communication. `gunshot_fired` is
   emitted by both `PlayerCombat` and `EnemyController`; guards listen to it for hearing (GDD/TDD section 8.3, no
-  per-NPC world scanning) and `CombatFx` listens to draw tracers.
+  per-NPC world scanning) and `CombatFx` listens to draw tracers. On a co-op client the guard replicas are not
+  connected to it and guard-shot FX arrive from the host over `CombatSync`.
+- **`NetworkSession`** (`scripts/multiplayer/network_session.gd`, `PROCESS_MODE_ALWAYS`): LAN co-op session lifecycle
+  and roster; creates and owns the three child sync nodes `Players` (`PlayerSync`), `Vehicles` (`VehicleSync`) and
+  `Combat` (`CombatSync`). It stays `OFFLINE` and touches nothing in solo play; see section 7.
 
 Main scene (`scenes/application/main.tscn`, root script `scripts/application/main.gd`):
 
@@ -83,12 +94,15 @@ Main scene (`scenes/application/main.tscn`, root script `scripts/application/mai
 Main (Node, PROCESS_MODE_ALWAYS)
 ├── WorldRoot (Node3D, PROCESS_MODE_PAUSABLE set in _ready)
 │   └── <current gameplay world>        instanced at runtime from a PackedScene
-├── HUD (CanvasLayer, Hud)              read-only view: location/objective, combat + vehicle panels, crosshair, enter prompt
-├── MainMenu (CanvasLayer)              Play, Quit (hidden only on legacy web), version label
+├── HUD (CanvasLayer, Hud)              read-only view: location/objective/co-op line, combat + vehicle panels, crosshair, enter prompt
+├── MainMenu (CanvasLayer)              solo Play, co-op panel (callsign/address/port, HOST/JOIN, status), Quit (hidden only on legacy web), version label
 ├── PauseMenu (CanvasLayer)             Resume, Quit to menu
 ├── DebugOverlay (CanvasLayer)          F3 telemetry panel (refreshes 4x per second, works while paused)
 └── LoadingScreen (CanvasLayer)         progress bar + status/error label
 ```
+
+Autoload nodes appear before `Main` in the tree; `NetworkSession`'s children are always present
+(`NetworkSession/Players`, `/Vehicles`, `/Combat`) so every peer resolves the same RPC paths.
 
 The UI scenes are passive views: they emit intent signals (`play_pressed`, `resume_pressed`, `quit_to_menu_pressed`, ...)
 and expose `open()` / `close()` (or `set_enabled()`). `Hud` only polls state. Only `Main` changes application state.
@@ -102,23 +116,42 @@ BOOT -> MAIN_MENU -> LOADING -> PLAYING <-> PAUSED
                         +-- failure after 2.5 s error display --> MAIN_MENU
 ```
 
-- `Main._ready()` enters `MAIN_MENU`, shows the menu and focuses Play.
-- **Play** -> `_on_play_pressed()` -> `_begin_loading(scene_path, title, synchronous)`.
+- `Main._ready()` enters `MAIN_MENU`, shows the menu and focuses Play. It also connects
+  `NetworkSession.session_started`, `join_failed` and `session_ended`.
+- **Play** -> `_on_play_pressed()` -> `_start_gameplay("test_range")` -> `_begin_loading(scene_path, title, synchronous)`.
+  Solo play is ignored while a co-op host/join is already in progress or online.
+- **Host co-op** -> `_on_host_pressed(address, port, name)` -> `NetworkSession.host_game(port, name, "test_range")`,
+  disables the co-op controls, shows `HOSTING on port <n> — waiting for up to 2 players...` and starts the same
+  loading path. If ENet cannot open the port, the menu shows `HOST FAILED — could not open port <n> (error <err>).`
+- **Join co-op** -> `_on_join_pressed(address, port, name)` -> `NetworkSession.join_game(...)`, shows
+  `Connecting to <addr>:<port>...` and waits on the menu. `session_started(world_key, slot)` loads the host's world
+  key (unknown key: ends the session and reports `JOIN FAILED — host chose an unknown world '<key>'.`);
+  `join_failed(reason)` re-enables the controls and shows `JOIN FAILED — <reason>`.
+- **Session ended** (`_on_network_session_ended(reason)`): if in gameplay/loading, returns to the main menu (which
+  also tears the world down); a non-empty reason is displayed in red on the menu status line.
 - **Loading** sets `GameManager.state = LOADING`, hides other UI and shows the loading screen.
 - **Finish** (`_finish_loading`) clears `WorldRoot`, instances the world with `PROCESS_MODE_PAUSABLE`, enters `PLAYING`,
-  shows the HUD and requests pointer capture.
-- **Pause** (`_input` on the `pause` action: `Esc` or `P` natively): only in `PLAYING`; pauses the scene tree, enters
-  `PAUSED`, shows the pause menu, releases the mouse and emits `EventBus.game_paused(true)`.
+  shows the HUD and requests pointer capture. When `NetworkSession.is_online()` it then calls
+  `NetworkSession.attach_world(world)`; on the host this also sends `_start_session` to every already-connected
+  roster client.
+- **Pause** (`_input` on the `pause` action: `Esc` or `P` natively): only in `PLAYING`; pauses the local scene tree,
+  enters `PAUSED`, shows the pause menu, releases the mouse and emits `EventBus.game_paused(true)`. **In co-op the
+  pause is local only** (section 7.7): pausing a peer freezes only that peer's own scene tree; the host and other
+  clients keep simulating.
 - **Resume**: only in `PAUSED`; unpauses, hides the pause menu, enters `PLAYING`, recaptures the mouse.
-- **Quit to menu**: unpauses, hides gameplay UI, frees the world, releases the mouse, enters `MAIN_MENU`.
-- **Quit** (desktop only): `get_tree().quit()`.
-- **Failure**: `_fail_loading(message)` logs the error, shows it on the loading screen, and after 2.5 s returns to the
-  main menu (if still in `LOADING`).
+- **Quit to menu**: unpauses, hides gameplay UI, frees the world (after `NetworkSession.detach_world()`), releases the
+  mouse, enters `MAIN_MENU`, and calls `NetworkSession.end_session()` (which notifies clients on a host).
+- **Quit** (desktop only): ends any session, then `get_tree().quit()`.
+- **Failure**: `_fail_loading(message)` logs the error; in a session it ends the session (which routes through
+  `_on_network_session_ended` back to the menu and shows the message as the menu status); in solo it shows the error
+  on the loading screen and after 2.5 s returns to the main menu (if still in `LOADING`).
 
 `Main` runs with `PROCESS_MODE_ALWAYS` and the world subtree with `PROCESS_MODE_PAUSABLE`, so `get_tree().paused = true`
-freezes gameplay (including both vehicles, the traffic autopilot, the chase camera, combat, guard AI and tracer
-effects) and the debug overlay explicitly keeps running (`PROCESS_MODE_ALWAYS`). Input handling in `Main._input` is
-disabled while a load is in progress.
+freezes the local gameplay subtree (including both vehicles, the traffic autopilot, the chase camera, combat, guard
+AI and tracer effects) and the debug overlay explicitly keeps running (`PROCESS_MODE_ALWAYS`). Input handling in
+`Main._input` is disabled while a load is in progress. `NetworkSession` and its sync children inherit
+`PROCESS_MODE_ALWAYS` from the autoload, so join timeouts, rejection kicks, RPCs and sync ticks keep being serviced
+while the local tree is paused; the paused peer's world itself stays frozen (local-only pause, section 7.7).
 
 ### 3.2 Loading strategy (desktop threaded; legacy inline fallback)
 
@@ -148,7 +181,9 @@ const GAMEPLAY_SCENES := {
 ```
 
 A new world is a `PackedScene` whose nodes work under `PROCESS_MODE_PAUSABLE`. Gameplay logic that pauses with the tree
-must not set `PROCESS_MODE_ALWAYS` on gameplay nodes.
+must not set `PROCESS_MODE_ALWAYS` on gameplay nodes. Co-op loads the same registered world key on every peer; the
+host loads it immediately on hosting and each accepted client loads it on `session_started` (its own load finishes
+independently of the host's).
 
 ### 3.3 Mouse capture policy
 
@@ -163,11 +198,11 @@ must not set `PROCESS_MODE_ALWAYS` on gameplay nodes.
 
 ## 4. Player
 
-Scene: `scenes/player/player.tscn` (root `CharacterBody3D`, layer 2, mask 17, script
+Scene: `scenes/player/player.tscn` (root `CharacterBody3D`, layer 2, **mask 25 = world + npc + vehicle**, script
 `scripts/player/player_controller.gd`).
 
 ```text
-Player (CharacterBody3D, layer 2, mask 17 = world + vehicle, floor_max_angle 46 deg)
+Player (CharacterBody3D, layer 2, mask 25 = world + npc + vehicle, floor_max_angle 46 deg)
 ├── CollisionShape3D     CapsuleShape3D radius 0.35 m, height 1.8 m, centred at y = 0.9
 ├── Visual               Placeholder figure built from primitives (all original/project-owned)
 │   ├── Torso, Head, Visor
@@ -179,8 +214,20 @@ Player (CharacterBody3D, layer 2, mask 17 = world + vehicle, floor_max_angle 46 
 └── (script) PlayerController
 ```
 
-`PlayerController` is the local-input version. When networking lands, the host owns movement authority and remote
-copies will be driven by replicated state instead of this input path.
+The scene's `Player` node is always the **local** player, driven by local input (solo, host or client). Other peers
+are separate copies of the same scene created at runtime by `PlayerSync` named `RemotePlayer_<peer_id>` and put in
+**remote mode** through `configure_remote(peer_id)` before entering the tree: `collision_mask = 0` (layer 2 stays so
+guard vision/shots still see them), no input/camera/health ownership, the on-foot camera is released and `PlayerCombat`
+is inert. In remote mode `PlayerController` runs `_physics_process_remote()` only: the body glides toward the last
+replicated snapshot (`apply_remote_state`: position, velocity, visual yaw, state flags, vehicle index, health) at an
+18/s exponential rate, snaps when farther than 8 m or while driving, hides `Visual` and disables the capsule while
+driving, shows the tipped-over pose while dead, and mirrors the replicated flags into its `PlayerStateMachine`.
+`apply_damage()` on a proxy never changes local health; it routes the amount to the owning client through
+`PlayerSync.route_damage_to_owner()` (section 7.5). When a client drives, the host confirms the seat and the hidden
+local player enters `_network_driving` (`begin_network_drive(vehicle)`): it rides the vehicle's seat anchor each tick
+and reports `DRIVING`, while the host-driven car remains authoritative; `end_network_drive(exit_position)` places it
+at the host-chosen exit spot with the normal two-tick collision delay. `apply_network_spawn(point)` moves the local
+player to its slot spawn once when the world attaches. See section 7.
 
 ### 4.1 Movement model
 
@@ -214,6 +261,12 @@ Each physics tick (`_physics_process`):
 12. Feed the post-move snapshot to `PlayerStateMachine.update(...)` with the combat flags (`is_dead`, `is_reloading`,
     `is_attacking`, `is_aiming`).
 13. Refresh the nearby-vehicle candidate (`_find_nearby_vehicle()`); the camera update (`_process`) blends the aim view.
+
+Co-op additions to this path (all no-ops in solo): while a client rides a host-confirmed car (`_network_driving`) step 3
+rides that car's seat anchor as a hidden passenger; `apply_network_spawn()` runs once at `attach_world()` to move the
+local player to the slot's `NetRules.SPAWN_POINTS` entry (slot 0 is the scene start point); damage routed from the host
+calls the normal local `apply_damage()` so regeneration, death and respawn (at the slot spawn) behave identically.
+Remote proxies skip this whole path and run `_physics_process_remote()` instead.
 
 ### 4.2 State machine
 
@@ -253,7 +306,7 @@ that give them animation, input and network meaning.
   spring length 4.6 -> `AIM_SPRING_LENGTH` 2.6 m, camera FOV 70 -> `AIM_FOV` 58, and a shoulder offset 0 ->
   `AIM_SHOULDER_OFFSET` 0.55 m. The offset is applied as `CameraPivot.position = _base_pivot_position +
   _camera_right() * _aim_shoulder` with `_camera_right() = Vector3(cos(_yaw), 0, -sin(_yaw))`, i.e. along the camera's
-  horizontal right vector, not the root's local X axis (see section 12). The player model therefore sits left of
+  horizontal right vector, not the root's local X axis (see section 13). The player model therefore sits left of
   centre while aiming, in every facing direction.
 - **`look_at_point(point)`** solves the camera angles so the camera's centre ray passes through a world point: yaw is
   the flat bearing to the point plus `asin(clamp(shoulder / radius, -1, 1))` when a shoulder offset is active, and
@@ -270,12 +323,20 @@ that give them animation, input and network meaning.
 - **Enter** (`interact` action, `_unhandled_input`): `vehicle.enter(self)` seats the driver, activates the chase camera
   and emits `driver_entered`. The player hides `Visual`, disables the collision shape, teleports to the seat anchor,
   zeroes velocity and reports `DRIVING`. Rejected (with no state change) for traffic, wrecked or occupied vehicles.
+  **Co-op client:** `interact` does not call `vehicle.enter()` locally; it sends `VehicleSync.request_enter(vehicle)` to
+  the host, which validates the request and answers with `_driver_changed`; only then does the client call
+  `begin_network_drive(vehicle)` (hidden body, capsule off, chase camera active, HUD switches to driving). While the
+  client drives, it sends throttle/steer/handbrake to the host at 30 Hz and the host drives the real car.
 - **Exit** (`interact` again): `_choose_exit_vehicle()` asks `VehicleExit.pick()` for the first unblocked candidate
   around the vehicle: driver door, passenger door, rear, front, roof. Each candidate is tested with a 0.35 m radius,
-  1.8 m capsule shape query on mask 17 (world + vehicle), excluding the vehicle's own RID; the capsule centre is lifted
-  by `EXIT_CAPSULE_CENTER_Y = 1.12` so the feet clear the ground slab. `vehicle.exit_driver()` clears the driver, resets
-  inputs and re-applies the parking brake (or restarts autopilot if configured), the chase camera releases, and the
-  on-foot camera becomes current again.
+  1.8 m capsule shape query on mask 17 (`EXIT_BLOCK_MASK`, world + vehicle), excluding the vehicle's own RID; the
+  capsule centre is lifted by `EXIT_CAPSULE_CENTER_Y = 1.12` so the feet clear the ground slab.
+  `vehicle.exit_driver()` clears the driver, resets inputs and re-applies the parking brake (or restarts autopilot if
+  configured), the chase camera releases, and the on-foot camera becomes current again. **Co-op client:** exit is
+  requested from the host (`request_exit`); the host picks the exit spot with `choose_exit_position()` on the client's
+  proxy, clears the driver on the replicated car and sends `_driver_exited(index, peer_id, exit_position)`, which calls
+  `end_network_drive(exit_position)` on the client and moves the proxy on every other peer. `reset_vehicle` on a
+  client-owned car is likewise a request (`request_reset`).
 - **Collision re-enable delay:** `_finish_exit()` sets `_collision_enable_delay = 2` instead of enabling the capsule
   immediately. Enabling the capsule while the physics server still had the `CharacterBody3D` at the driver seat inside
   the chassis overlapped the car and launched it. The capsule is re-enabled in `_physics_process()` once two ticks have
@@ -300,12 +361,20 @@ dead).
   carbine 30 / 90). The capsule is re-enabled with the same two-tick post-teleport settle used after leaving a
   vehicle (see 4.4), so the body lands cleanly on the floor.
 - Damage received while driving is ignored; vehicle collisions do not hurt the on-foot player.
+- **Co-op:** each player owns its own health pool and regeneration; there is no shared/team health. The host resolves
+  guard hitscan shots against player bodies; a hit on a client's proxy is forwarded to that client with
+  `PlayerSync._receive_damage(amount, source)`, which calls the client's local `apply_damage()` and lets its normal
+  shield/death/respawn logic run, then replicates the resulting health back to the proxy. Respawn uses the player's
+  slot spawn point. A dead peer's proxy is shown lying down and disables its capsule; a driving proxy is hidden and
+  has its capsule disabled.
 
 ### 4.6 Combat component (`Player/Combat`)
 
 `PlayerCombat` (section 6.2) is a child node of the player scene so it ticks with the player and pauses with the
 world. It owns weapon state, input for aim/fire/reload/switch and the camera-ray hitscan; `PlayerController` only
-exposes health/state/aim-camera helpers and the `get_combat()` accessor.
+exposes health/state/aim-camera helpers and the `get_combat()` accessor. It disables itself on remote proxies; on a
+co-op client it still predicts tracers/hit markers/ammo locally and submits the shot to the host for authoritative
+damage (section 7.5).
 
 ## 5. Vehicles
 
@@ -339,7 +408,7 @@ them. Wheel and suspension values are copied from the resource onto every `Vehic
 ### 5.2 Sedan scene
 
 ```text
-Sedan (VehicleBody3D, layer 16, mask 19, script VehicleController, data = sedan.tres)
+Sedan (VehicleBody3D, layer 16, mask 17 = world + vehicle, script VehicleController, data = sedan.tres)
 ├── CollisionShape3D     BoxShape3D 2.0 x 0.8 x 4.4 m, centred at y = 0.78 (bottom at 0.38)
 ├── Body (Node3D)        Primitive placeholder visual: lower/upper body, trim stripe, cabin, roof, pillars,
 │                        bumpers, grille, head/tail lights, mirrors (original colours, no textures)
@@ -355,6 +424,18 @@ The vehicle faces -Z like the rest of the project. `VehicleController` collects 
 `_ready()`: contact monitor with 8 max contacts, continuous collision detection, `can_sleep = false`, and the chase
 camera is deactivated until someone enters.
 
+**Co-op replicas (v0.4.0):** in a co-op session the host owns every vehicle (parked and traffic). On clients
+`VehicleSync` freezes each car with `set_network_replica(true)` (`freeze_mode = FREEZE_MODE_STATIC`, `freeze = true`,
+velocities and wheel commands zeroed); `apply_network_snapshot(transform, linear_velocity, angular_velocity,
+engine_hp, body_hp)` sets the target and `_physics_process` runs `_process_network_replica()` instead of any physics:
+it slerps/lerps the transform toward the target at `REPLICA_LERP_RATE` 18/s, snaps when more than
+`REPLICA_SNAP_DISTANCE` 4 m away, copies the velocities for HUD/chase-camera use and syncs health through
+`VehicleDamage.sync_health`. A frozen static body receives no body-state sync, so the wheels keep their resting pose
+and ride along with the replicated body transform (a frozen `KINEMATIC` body did not - see section 13). Driver changes
+arrive through `set_network_replica_driver(driver_or_null)`, which seats/clears the driver without touching the local
+chase camera. `COLLISION_MASK_VEHICLE` is 17 (world + vehicle): players still collide with the car via their own mask
+25, while remote proxies (mask 0) never push or wreck a host-authoritative car.
+
 ### 5.3 Driving model (`VehicleController`)
 
 **Engine conventions (verified on Godot 4.8):** a positive `VehicleWheel3D.engine_force` pushes toward +Z (reverse)
@@ -367,8 +448,9 @@ then run exactly one mode:
 
 | Mode | When | Behaviour |
 | --- | --- | --- |
-| Autopilot | `autopilot_enabled`, no driver, non-empty route | `TrafficPathFollower` command -> `_drive()` (with the service brake when the follower asks for it) |
-| Driver | a player is seated | `_drive()` from input |
+| Replica (client only) | `_network_replica` is true | `_process_network_replica()`: no driving at all; the frozen body follows host snapshots |
+| Autopilot | host: `autopilot_enabled`, no driver, non-empty route | `TrafficPathFollower` command -> `_drive()` (with the service brake when the follower asks for it) |
+| Driver | host: a player (local player or remote proxy) is seated | local driver: `_drive()` from local input; remote proxy driver: `_drive()` from the latest remote input packet (`set_remote_drive_input`, throttled at 30 Hz, expires after `NetRules.DRIVE_INPUT_TTL` 0.3 s of silence, then zero input) |
 | Parked | otherwise | zero throttle/steer, `parking_brake` on all four wheels, steering returns to centre |
 
 `_drive(throttle, steer, handbrake, delta, service_brake)`:
@@ -415,6 +497,10 @@ while signals and tests run outside it.
   engine-dead car still rolls and steers but cannot accelerate.
 
 `apply_collision_damage(impact_speed, frontal_ratio)` exposes the same path without cooldown for deterministic tests.
+On co-op clients `VehicleDamage.sync_health(engine_health, body_health)` overwrites both pools from host snapshots
+(clamped, no damage applied), emits `health_changed` only on a real change and fires the one-shot
+`engine_disabled` / `wrecked` signals on the transition into a disabled state, so wrecked cars refuse entry and stop
+being drivable on every peer. Collision damage itself is only computed on the host, which owns the physics.
 
 ### 5.5 Reset upright
 
@@ -431,6 +517,10 @@ The teleport is stored as `_teleport_transform` with `_pending_teleport = true` 
 `global_transform` directly from input handling was undone by the physics server. Because the target is slightly above
 the ground, the car drops, bounces on its suspension and settles in about a second; the smoke test waits for
 `wheels == 4`, low linear velocity and an upright basis before asserting. Reset neither repairs nor damages the car.
+In co-op a client pressing `reset_vehicle` while driving does not call `reset_upright()` on its replica; it sends
+`VehicleSync.request_reset(vehicle)` and the host validates it (sender currently drives that car) and calls
+`reset_upright()` on the real body, whose next snapshot carries the new pose to every client. Replicas also ignore
+`reset_upright()` called locally.
 
 ### 5.6 Chase camera (`VehicleCamera`)
 
@@ -476,7 +566,8 @@ When a driver exits a car that has autopilot configured, the follower is re-conf
 reach is `clamp(3.0 + speed * 1.1, 3.0, 12.0)` m; mask 19 (world + player + vehicle); the car excludes itself and sets
 `hit_from_inside = true` so a bumper already touching an obstacle still reads as blocked. The follower's `brake` flag is
 passed to `_drive()` as `service_brake`, giving real foot braking (`engine_force = 0`, `brake_pedal = 1.0`) instead of
-the player's brake/reverse logic.
+the player's brake/reverse logic. In co-op only the host runs the traffic autopilot and its obstacle sensing; clients
+see the traffic car as a frozen replica driven by 20 Hz host snapshots.
 
 ## 6. Combat and enemy AI
 
@@ -530,6 +621,13 @@ Common fields: `display_name`, `max_range` (60 / 35 / 80 m), `falloff_start` / `
    A hit sets the hit-marker timer (0.35 s) and increments `_shots_hit`; the shot starts the 0.22 s attack pulse,
    applies `recoil_pitch_degrees` / `recoil_yaw_degrees` through `PlayerController.add_recoil()`, and emits
    `EventBus.gunshot_fired(self, camera_origin, tracer_end, hit_any, 45.0)`.
+   - **Co-op:** on a client (`NetworkSession.is_client()`) the raycast is **prediction only** - it still spends ammo,
+     starts the pulse/recoil, draws a local tracer and hit marker from local replica positions, but does not call
+     `receive_hit`; the same pellet directions are sent to the host via
+     `CombatSync.submit_player_shot(weapon_id, origin, directions)`, and the host resolves the authoritative damage
+     and broadcasts FX. On the host (and in solo) hits resolve immediately as above; when hosting, the host also
+     broadcasts its own shot FX through `CombatSync.broadcast_player_shot_fx(1, ...)`. Firing is disabled entirely on
+     remote proxies (`PlayerCombat` turns itself off in co-op client worlds).
 - Public accessors: current weapon data/state, `get_weapon_count()`, `get_current_index()`, magazine/reserve,
   reload progress and remaining time, spread, aiming, shots fired/hit, hit-marker alpha, `get_spread_degrees()`,
   `reset_loadout()`. Units of the spread multiplier and reload/cancel rules live in `WeaponState` and are unit tested.
@@ -539,7 +637,10 @@ Common fields: `display_name`, `max_range` (60 / 35 / 80 m), `falloff_start` / `
 Pure hit-point pool used by both the player and guards: `apply_damage(amount)` returns the amount actually removed,
 clamps at zero, emits `damaged(amount, remaining)` and `health_changed(current, maximum)` and fires `died()` once when
 health crosses to zero. `heal(amount)` clamps to maximum and is refused while dead. `reset()` restores full health and
-re-arms `died`. Non-positive damage is ignored; a zero maximum starts dead.
+re-arms `died`. Non-positive damage is ignored; a zero maximum starts dead. `sync_health(value)` (v0.4.0) is the
+replica setter: it clamps to `0..max_health`, overwrites `health` without emitting `damaged`/`healed`/`died`, emits
+only `health_changed` and only when the value differs, and sets the dead flag from zero health so a synced-dead pool
+ignores local damage; it is unit tested in `test_session_rules.gd`.
 
 ### 6.4 Guard behaviour (`EnemyStateMachine`)
 
@@ -569,11 +670,13 @@ primitive figure (jacket, head, visor, limbs, gun block) and `EnemyController`. 
   4.2, `vision_range` 28 m, `vision_half_angle_deg` 65, `close_awareness_radius` 3.5 m, `fire_range` 26 m,
   `fire_interval` 0.95 s, `fire_damage` 9, `aim_spread_degrees` 1.5, `preferred_range` 9 m, `min_range` 4.5 m,
   `patrol_radius` 2.5 m, `rng_seed`. Scene instances set `guard_id`, `display_name` and distinct seeds.
-- **Perception** (each physics tick, only while `_engagement_enabled`): skip dead, driving or null players; compute the
-  flat distance; beyond `vision_range` nothing. The player is seen when within `close_awareness_radius` or inside the
-  forward vision cone (`cos(half_angle)` vs flat direction at `_facing_yaw`), AND a ray from eye height 1.55 m to
-  player chest height 1.0 m on mask 1 (world only, excluding self) is unobstructed. Seeing the player calls
-  `notify_seen(player position)`.
+- **Perception** (each physics tick, only while `_engagement_enabled`): iterates every node in group `player` (in
+  co-op that is the local player plus the remote proxies), skipping dead, driving or non-player nodes and players
+  beyond `vision_range`. A candidate is seen when within `close_awareness_radius` or inside the forward vision cone
+  (`cos(half_angle)` vs flat direction at `_facing_yaw`), AND a ray from eye height 1.55 m to the candidate's chest
+  height 1.0 m on mask 1 (world only, excluding self) is unobstructed. The nearest visible candidate becomes the
+  current target (`_player`) and calls `notify_seen(candidate position)`; with a single player this is identical to
+  the pre-0.4.0 behaviour.
 - **Hearing:** connected to `EventBus.gunshot_fired`; any shot by another shooter within the event's `loudness` of
   the guard (player shots 45 m, guard shots 40 m) calls `hear_stimulus(origin)`. With engagement disabled, hearing is
   ignored.
@@ -585,8 +688,17 @@ primitive figure (jacket, head, visor, limbs, gun block) and `EnemyController`. 
 - **Firing** (`_update_combat`): in `ATTACK` only, facing a visible player within `fire_range`, the cooldown counts
   down from `FIRE_REACTION_DELAY` (0.5 s) after entering `ATTACK` and fires every `fire_interval`; each shot is a
   hitscan ray from the gun muzzle toward the player's chest with `aim_spread_degrees` of cone spread (seeded RNG) on
-  mask 3. A hit on the player calls `player.apply_damage(fire_damage, global_position)`. Every shot emits `shot_fired`
-  and `EventBus.gunshot_fired(self, muzzle, end, struck, 40.0)` so other guards hear it and tracers are drawn.
+  mask 3. A hit on any `PlayerController` calls `victim.apply_damage(fire_damage, global_position)`; on a co-op host
+  that hits the host's local player directly or routes damage from a client's proxy to its owner (section 7.5). Every
+  shot emits `shot_fired` and `EventBus.gunshot_fired(self, muzzle, end, struck, 40.0)` so other guards hear it and
+  tracers are drawn; in co-op `CombatSync` listens to `shot_fired` on the host and forwards an FX-only `_fx_enemy_shot`
+  event to clients (whose guard replicas have their hearing disconnected and physics off).
+- **Network replica (co-op client):** `set_network_replica(true)` marks the guard inert: it disconnects
+  `EventBus.gunshot_fired`, disables `_physics_process` (no AI, no firing, no engagement) and clears the current
+  target. `apply_network_state(pos, facing_yaw, health, dead)` (10 Hz from the host) syncs health via
+  `HealthPool.sync_health`, stores the target pose and interpolates in `_process` at 16/s (snap when more than 6 m
+  away), updating `_facing_yaw` and the visual; a replicated death snaps to the same tipped-over pose as
+  `_die()` (capsule disabled, no `died` signal emitted). Accessors: `is_network_replica()`, `get_facing_yaw()`.
 - **Assistance:** entering `ALERT` emits `assistance_requested(last_known_position)`; `CombatEncounter` relays it.
 - **Damage and death:** `receive_hit(damage, hit_position, hit_normal, source_position)` / `apply_damage(amount,
   source_position)` reduce the `HealthPool`, call `machine.take_damage(source_position)`, emit `damaged` and, at zero
@@ -607,8 +719,9 @@ primitive figure (jacket, head, visor, limbs, gun block) and `EnemyController`. 
 
 - `_ready()`: adds itself to the group, gathers its `EnemyController` children (in scene order A, B, C), disables their
   engagement, connects `assistance_requested` and `died`, and caches the alive count.
-- `_physics_process` while dormant and not cleared: reads the on-foot, alive player; if the flat distance from the
-  yard centre is at most `activation_radius`, calls `_activate(player.global_position)`.
+- `_physics_process` while dormant and not cleared: scans group `player` for any living, on-foot player (local player
+  or remote proxy, so any teammate walking into the yard wakes it) whose flat distance from the yard centre is at
+  most `activation_radius`, and calls `_activate(candidate.global_position)`.
 - `_activate(intrusion_position)`: sets active, emits `combat_started`, enables engagement on every living guard
   **first**, then calls `receive_assistance(intrusion_position)` on each of them. The two passes matter: the first
   guard entering `ALERT` emits an assistance request that must reach the others, which requires their engagement to
@@ -621,6 +734,11 @@ primitive figure (jacket, head, visor, limbs, gun block) and `EnemyController`. 
 - Read-only API: `is_active()`, `is_cleared()`, `get_alive_count()`, `get_total_count()`, `get_enemies()`,
   `get_status_text()` (one word: `"DORMANT"`, `"ACTIVE"` or `"CLEARED"` - the HUD and debug overlay format their own
   lines from these).
+- **Network replica (co-op client):** `set_network_replica(true)` disables local activation (`_physics_process` off,
+  target cleared, `is_network_replica()` true). `apply_network_state(active, cleared, alive_count)` mirrors the host's
+  lifecycle (carried reliably with a 0.5 s heartbeat): it updates the flags and alive count and emits `combat_started`
+  or `combat_cleared` on the same transitions the host would, without any local guard dying logic. The HUD, debug
+  overlay and tests read the same read-only API on clients.
 
 ### 6.7 Tracers (`CombatFx`)
 
@@ -630,13 +748,325 @@ dropped). `_process` fades and expires entries and rebuilds one `ImmediateMesh` 
 vertex-colour material, drawn by a single `MeshInstance3D` that casts no shadow. `get_active_tracer_count()` is used by
 the smoke test and debug overlay.
 
-## 7. Test range
+## 7. Co-op networking (v0.4.0)
+
+Milestone 05 adds a **LAN co-op session for up to three players** (host + two clients) on top of the single-player
+prototype. It uses Godot's built-in high-level multiplayer API with `ENetMultiplayerPeer` - no addon, plugin or
+external service. Solo play never enters this code: `NetworkSession` stays `OFFLINE`, every `is_online()` branch is
+false and every gameplay path behaves exactly as in v0.3.0.
+
+> Scope note: the referenced `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md` are not in the
+> repository, so this is a designed **prototype** scope with explicit limits (section 7.7), not a claim of matching
+> an unseen Milestone 05 specification.
+
+### 7.1 Transport, limits and authority
+
+| Concern | Decision |
+| --- | --- |
+| Transport | `ENetMultiplayerPeer` over UDP; default port `NetRules.DEFAULT_PORT = 27015`, default address `127.0.0.1` (hostname or IPv4 text accepted, `NetRules.is_valid_address`) |
+| Players | `NetRules.MAX_PLAYERS = 3`: host is peer id 1 / slot 0, clients get the lowest free slot (1, 2). The host calls `create_server(port, MAX_PLAYERS)` so a fourth joiner reaches the roster check and receives a clean `_join_rejected("Session is full (3 players max).")` instead of an opaque transport error |
+| Build match | `NetRules.PROTOCOL_VERSION = 1` is sent in `_hello`; a different value is rejected with `Protocol mismatch — host is running a different build.` Bump the version whenever the RPC layout changes |
+| Names | `NetRules.sanitize_player_name`: strips control characters, trims, truncates to `MAX_NAME_LENGTH = 16`, falls back to `DEFAULT_NAME = "OUTLAW"` |
+| Spawns | `NetRules.SPAWN_POINTS = [(0, 0.05, 16), (-2.6, 0.05, 17), (2.6, 0.05, 17)]`, one per slot; slot 0 is the solo player start. `spawn_position(slot)` / `spawn_transform(slot)` clamp the slot |
+| Network index | Vehicles and guards are indexed by **node name** (sorted `String(a.name) < String(b.name)`) so every peer agrees on index 0, 1, ... without hashing |
+| Solo | `NetworkSession.mode == OFFLINE`, `is_online()` false, no sync nodes touch the world |
+
+**Authority model.** The host is authoritative for guard AI, guard hitscan damage, the encounter lifecycle, all
+vehicle physics (parked cars, traffic autopilot, remote drivers) and hit resolution for client shots. Each peer is
+authoritative for **its own player's** locomotion, ammo/current weapon, fire-rate, recoil and health regeneration:
+those are simulated locally and reported in the 20 Hz player snapshot, not re-simulated by the host. The host
+validates what clients ask it to do (table below) and never trusts a client's claim of damage dealt to guards.
+
+Host-side validation of client requests:
+
+- **Player state** (`PlayerSync._submit_state`): sender must be in the roster; position, velocity and yaw must be
+  finite; otherwise the packet is dropped. The host applies it to the sender's proxy and relays it to the other
+  clients.
+- **Shot** (`CombatSync._submit_player_shot`): sender is a roster client (not peer 1), its proxy exists, is alive and
+  on foot; origin is finite and within `NetRules.MAX_SHOT_ORIGIN_OFFSET = 6.0` m of the proxy; weapon id is one of
+  the loaded `WeaponData` resources; pellet directions go through `NetRules.clamp_pellet_directions` (drops
+  non-finite or shorter-than-`MIN_DIRECTION_LENGTH = 0.5` vectors, normalizes the rest, caps the count at
+  `min(weapon.pellets, MAX_PELLETS = 16)`); an empty result is dropped. The host raycasts mask
+  `PlayerCombat.HIT_MASK` excluding the shooter's proxy and calls `receive_hit` on whatever is hit.
+- **Vehicle enter** (`VehicleSync._request_enter`): sender in roster, has a proxy, proxy alive and not already
+  driving, vehicle index valid, `vehicle.can_enter()` (enterable, not wrecked, empty), and the proxy is on foot
+  within `2.2 + ENTER_RANGE_TOLERANCE (1.5)` m of the car (`vehicle.is_position_in_interaction_range`). The
+  tolerance absorbs proxy interpolation/snapshot lag.
+- **Vehicle exit / reset / drive input** (`_request_exit`, `_request_reset`, `_drive_input`): sender's proxy must
+  currently be the driver of that vehicle; throttle/steer must be finite; `VehicleController.set_remote_drive_input`
+  clamps them. A remote driver with no fresh input for `NetRules.DRIVE_INPUT_TTL = 0.3` s is driven with zero input
+  (coast/brake to rest), so a client that pauses or stalls cannot leave a car accelerating forever.
+- **Guard damage to players** is decided only on the host and routed to the owner (section 7.5); a client never
+  applies damage to another peer.
+
+### 7.2 Session lifecycle and roster
+
+`NetworkSession` (`scripts/multiplayer/network_session.gd`, autoload, `PROCESS_MODE_ALWAYS`) owns the session:
+
+- `enum Mode { OFFLINE, JOINING, HOST, CLIENT }`, `mode`, `roster` (`peer_id -> {slot, name}`), `world_key`,
+  `local_slot`; signals `session_started(world_key, slot)`, `session_ended(reason)`, `join_failed(reason)`,
+  `roster_changed`.
+- `host_game(port, player_name, key = "test_range") -> Error`: validates the port/key, creates the `ENetMultiplayerPeer`
+  server, sets `mode = HOST`, `local_slot = 0`, seeds the roster with `{1: {slot: 0, name}}`. A failed
+  `create_server` (for example port in use) returns the ENet error to `Main`, which shows it on the menu.
+- `join_game(address, port, player_name) -> Error`: validates address/port, creates the ENet client, sets
+  `mode = JOINING`. On `connected_to_server` it sends `_hello(name, PROTOCOL_VERSION)`.
+- `_hello` (host): rejects a protocol mismatch or a full session with `_reject_peer(sender, reason)` (reliable
+  `_join_rejected(reason)`, then `disconnect_peer` after `REJECT_DISCONNECT_DELAY = 0.25` s so the reason arrives
+  first). Otherwise assigns the lowest free slot via `NetRules.next_free_slot`, broadcasts `_roster_sync`, and if
+  the host world is already running sends `_start_session(world_key, slot, roster)` to the new client.
+- `_start_session` (client, only while `JOINING`): stores roster/world/slot, switches to `CLIENT`, emits
+  `session_started(world_key, slot)`; `Main` loads that world key (an unknown key ends the session and reports
+  `JOIN FAILED — host chose an unknown world '<key>'.`).
+- `attach_world(world)`: called by `Main._finish_loading` while online; calls `setup_world` on `Players`, `Vehicles`
+  and `Combat`. On the host it marks the world ready and sends `_start_session` to every roster client already
+  connected (clients that joined before the host finished loading). `detach_world()` is called before the world is
+  freed.
+- **Failure paths:** `connection_failed` during `JOINING` -> `join_failed("Could not reach host at <addr>:<port>.")`;
+  no answer within `JOIN_TIMEOUT_SEC = 6.0` s -> `join_failed("Connection timed out.")`; `server_disconnected` during
+  `JOINING` -> `join_failed("Host closed the connection during join.")`.
+- **End paths:** the host's `end_session()` sends reliable `_host_closed("Host ended the session.")` to every
+  connected client, closes the peer, resets sync nodes and emits `session_ended("")`; clients drop their sync state
+  and emit `session_ended(reason)`. `_host_closed` emits `Host ended the session.`; a transport-level
+  `server_disconnected` while `CLIENT` emits `Disconnected from host.` The two can race when a host quits, so the
+  client's reason may be either (the network test accepts both).
+- **Peer leave:** on `_on_peer_disconnected` the host removes the peer from the roster, releases any vehicle it was
+  driving (`VehicleSync.on_peer_left` -> `exit_driver`, broadcast empty driver), removes its proxy
+  (`PlayerSync.on_peer_left`), then broadcasts the new roster. Remaining vehicles return to the host's next
+  snapshot stream. The freed slot is reused by the next joiner (`next_free_slot`).
+- **Resume:** none. There is no reconnect or mid-session handshake; a late joiner receives the roster and then
+  converges through the periodic state (encounter status / vehicle drivers every `STATE_HEARTBEAT_INTERVAL = 0.5` s,
+  guard snapshots at 10 Hz, vehicle snapshots at 20 Hz, player snapshots as soon as it spawns). The host pushes
+  encounter state and every vehicle's driver immediately on `roster_changed`.
+- **Pause:** local only. `Main`'s pause pauses the local scene tree as before; it does not pause other peers or the
+  host's simulation. `NetworkSession` and its sync children keep processing while the local tree is paused
+  (`PROCESS_MODE_ALWAYS` is inherited from the autoload) so RPCs and session timers stay serviced.
+
+### 7.3 Sync nodes and RPC protocol
+
+`NetworkSession._ready()` creates three fixed-name children so every peer resolves the same RPC paths:
+`NetworkSession/Players` (`PlayerSync`), `NetworkSession/Vehicles` (`VehicleSync`) and
+`NetworkSession/Combat` (`CombatSync`). All RPC methods start with `_` and are declared with explicit
+`@rpc(mode, call_remote, channel)` annotations; `authority` RPCs are host-to-client only and `any_peer` RPCs always
+validate the remote sender (`multiplayer.get_remote_sender_id()`) on the host. Clients call host RPCs with
+`rpc_id(1, ...)`; the host calls clients with `rpc_id(peer_id, ...)` or broadcasts with `rpc(...)` (the host is the
+authority, so a plain broadcast reaches clients).
+
+| Node | RPC | Direction | Transfer | Purpose |
+| --- | --- | --- | --- | --- |
+| `NetworkSession` | `_hello(name, protocol)` | client -> host | reliable | join request + protocol version |
+| | `_roster_sync(roster)` | host -> clients | reliable | authoritative roster after changes |
+| | `_start_session(world_key, slot, roster)` | host -> client | reliable | accepted: load world, enter CLIENT |
+| | `_join_rejected(reason)` | host -> client | reliable | protocol mismatch / session full |
+| | `_host_closed(reason)` | host -> client | reliable | deliberate host shutdown |
+| `PlayerSync` | `_submit_state(pos, vel, yaw, flags, vehicle_index, health)` | client -> host | unreliable_ordered | this client's own player state |
+| | `_relay_state(peer_id, pos, vel, yaw, flags, vehicle_index, health)` | host -> clients | unreliable_ordered | one peer's state (host itself is peer 1) |
+| | `_receive_damage(amount, source)` | host -> owner | reliable | apply host-resolved damage to the local player |
+| `VehicleSync` | `_request_enter(index)` / `_request_exit()` / `_request_reset(index)` | client -> host | reliable | driver requests, validated on the host |
+| | `_drive_input(index, throttle, steer, handbrake)` | client -> host | unreliable_ordered | 30 Hz driving input from a remote driver |
+| | `_driver_changed(index, driver_peer)` | host -> clients | reliable | authoritative driver (peer id, 0 = empty); re-sent every 0.5 s and on roster change |
+| | `_driver_exited(index, peer_id, exit_position)` | host -> clients | reliable | host-chosen exit spot for the owner client |
+| | `_vehicle_snapshot(index, transform, lin_vel, ang_vel, engine_hp, body_hp)` | host -> clients | unreliable_ordered | 20 Hz vehicle state |
+| `CombatSync` | `_enemy_snapshot(index, pos, facing_yaw, health, dead)` | host -> clients | unreliable_ordered | 10 Hz guard state |
+| | `_encounter_state(status_code, alive)` | host -> clients | reliable | 0 dormant / 1 active / 2 cleared + alive count; on change and 0.5 s heartbeat |
+| | `_submit_player_shot(weapon_id, origin, directions)` | client -> host | reliable | shot for authoritative hit resolution |
+| | `_fx_player_shot(shooter_peer, origin, end, hit)` | host -> clients | reliable | player-shot tracer/gunshot event for other peers |
+| | `_fx_enemy_shot(index, origin, end, hit)` | host -> clients | reliable | guard-shot tracer/gunshot event (FX only) |
+
+Cadence constants live in `NetRules`: `PLAYER_SYNC_INTERVAL = 0.05` (20 Hz), `VEHICLE_SYNC_INTERVAL = 0.05`
+(20 Hz), `ENEMY_SYNC_INTERVAL = 0.1` (10 Hz), `STATE_HEARTBEAT_INTERVAL = 0.5`, `DRIVE_INPUT_TTL = 0.3`; a client
+sends drive input at `VehicleSync.DRIVE_INPUT_INTERVAL = 1 / 30` s.
+
+Accessors used by tests and UI: `NetworkSession` `is_online()`, `is_host()`, `is_client()`, `is_joining()`,
+`get_local_peer_id()`, `get_mode_name()` (`"HOST"` / `"CLIENT"` / `"JOINING"` / `"OFFLINE"`), `get_local_slot()`,
+`get_local_name()`, `get_local_player()`, `get_peer_ids_sorted()`, `get_roster_names()` (names in slot order);
+`PlayerSync` `get_proxy(peer_id)`, `get_player_node(peer_id)`, `get_proxy_count()`, `peer_id_of_node(node)`,
+`get_local_player()`, `get_world()`; `VehicleSync` `get_vehicle_index()`, `get_vehicle_by_index()`, `get_vehicles()`,
+`get_local_driving_index()`, `get_driver_peer_id()`; `CombatSync` `get_enemy_by_index()`, `get_enemy_count()`.
+
+### 7.4 Player and vehicle replication
+
+**Player (`PlayerSync`).** Every peer samples its **local** `Player` at 20 Hz: position (for a driver, the
+vehicle's `get_driver_seat_world()`), velocity, visual yaw, packed flags (`NetRules.pack_flags`: dead, driving,
+aiming, moving, sprinting), `vehicle_index` (-1 unless driving) and health. Clients send `_submit_state`;
+the host applies it to the sender's proxy and relays it to the remaining clients; the host broadcasts its own
+state as peer 1. Snapshots are never acknowledged or replayed - the proxy simply interpolates toward the latest
+target (`apply_remote_state`).
+
+- `setup_world(world)` takes `world.get_node_or_null("Player")` as the local player, calls
+  `apply_network_spawn(NetRules.spawn_position(local_slot))` (slot 0 is the scene start; clients move to their
+  slot spawn once) and then `sync_roster()`.
+- `sync_roster()` / `on_roster_updated()` reconciles proxies with the roster: for every other peer id it instances
+  `scenes/player/player.tscn`, names it `RemotePlayer_<peer_id>`, calls `configure_remote(peer_id)` **before**
+  adding it to the world, places it at that peer's slot spawn, and frees proxies whose peer left. Proxies live in
+  the world subtree (`PROCESS_MODE_PAUSABLE`) and are created on every peer (on a client, a proxy exists for the
+  host and for the other client). The host's slot-0 player is a normal local player, not a proxy.
+- Proxy bodies are `PlayerController` in remote mode (section 4): layer 2, mask 0, no input/camera/health, inert
+  `PlayerCombat`, snapshot interpolation at 18/s, snap when more than `PROXY_SNAP_DISTANCE = 8.0` m away or while
+  driving. A driving proxy is hidden and rides its vehicle's seat; a dead proxy lies tipped over with its capsule
+  disabled.
+- **Damage routing:** the host calls `route_damage_to_owner(peer_id, amount, source)` (for example from
+  `EnemyController` hitting a proxy); it validates host role, non-host peer, non-positive amounts and non-finite
+  sources, then sends reliable `_receive_damage(amount, source)` to that client, which calls
+  `local.apply_damage(amount, source)` on its own `HealthPool`. Regeneration, death and respawn therefore run in the
+  owner's normal code, and the resulting health (or death flag) comes back to the proxy in the next 20 Hz snapshot.
+
+**Vehicle (`VehicleSync`).** `setup_world(world)` collects the world's `VehicleController` nodes in group `vehicles`
+sorted by node name, assigns each a network index and (on clients) freezes it into a replica
+(`set_network_replica(true)` plus `set_network_replica_driver(null)` - section 5.2).
+
+- **Host tick:** every 0.5 s or on any change, and on every roster update, the host broadcasts
+  `_driver_changed(index, driver_peer)` where `driver_peer` is 1 for the host's local player, a client peer id for
+  a proxy, or 0 when empty. It broadcasts `_vehicle_snapshot` at 20 Hz for every vehicle (parked, traffic,
+  player-driven): transform, linear/angular velocity, engine and body health. Clients apply snapshots in
+  `apply_network_snapshot` (validated finite); the frozen static replica follows at 18/s with a 4 m snap and mirrors
+  engine/body health through `VehicleDamage.sync_health`. A client replica never runs vehicle physics, autopilot,
+  obstacle sensing or collision damage.
+- **Client enter:** `PlayerController` on a client does not call `vehicle.enter()`; `interact` calls
+  `VehicleSync.request_enter(vehicle)`. The host validates (section 7.1), resets remote input, seats the client's
+  **proxy** as driver of the real car (`set_network_replica_driver(proxy)`), and broadcasts
+  `_driver_changed(index, sender)`. On the owner client `_driver_changed` sees itself as driver, calls
+  `vehicle.enter(local)` on its own replica (so the car's driver slot points at the local player for HUD/camera) and
+  `local.begin_network_drive(vehicle)`: the local body hides, disables its capsule, snaps to the seat anchor each
+  tick, activates the chase camera and reports `DRIVING`. On other clients `_driver_changed` seats that peer's proxy
+  in the replica. If the car is occupied, wrecked, not enterable or too far, the host ignores the request; the
+  client stays on foot (there is no rejection message).
+- **Remote driving:** while driving, the owner client sends `_drive_input(index, throttle, steer, handbrake)` at
+  30 Hz from the `move_*`/`handbrake` actions. The host stores it with `VehicleController.set_remote_drive_input`;
+  the vehicle's driver branch in `_drive()` uses it exactly like local input, and expires to zero after 0.3 s
+  without a packet. The car stays a normal host-simulated `VehicleBody3D`; all peers see its result through the
+  20 Hz snapshots.
+- **Client exit:** `interact` while driving calls `request_exit()`. The host finds the vehicle the proxy drives,
+  chooses the exit spot with `proxy.choose_exit_position(vehicle)` (the normal `VehicleExit` placement), calls
+  `vehicle.exit_driver()` on the real car, clears `_broadcast_driver_ids[i]`, broadcasts `_driver_changed(i, 0)`
+  then reliable `_driver_exited(i, sender, exit_position)`. On the owner client `_driver_exited` leaves the local
+  replica roadworthy seat and calls `local.end_network_drive(exit_position)`, which places the local player at the
+  host-chosen spot with the normal two-tick capsule re-enable; other clients clear the proxy from the replica via
+  `_driver_changed`. On a client, `reset_vehicle` while driving sends `request_reset(index)` instead of calling
+  `reset_upright()` locally; the host validates that the sender drives that car and resets it, and the next
+  snapshots carry the new pose. Replicas ignore local `reset_upright()`.
+- **Disconnect:** `on_peer_left(peer_id)` on the host calls `exit_driver()` on any car that peer was driving and
+  broadcasts `_driver_changed(index, 0)`; the next snapshot shows it empty and parked/autopiloting.
+
+### 7.5 Combat replication and damage routing
+
+**Guards (`CombatSync` + `EnemyController` replica).** `setup_world(world)` resolves the encounter
+(`combat_encounter` group inside the world) and the guard list (`encounter.get_enemies()`, else group `enemies`
+sorted by node name inside the world). On the host it connects every guard's `shot_fired` to
+`_on_enemy_shot_fired`, which forwards reliable `_fx_enemy_shot(index, origin, end, hit)` to clients. On clients
+the guards are switched to `set_network_replica(true)` (inert: `_physics_process` off, hearing disconnected, no
+target/AI/firing) and the encounter to `set_network_replica(true)`.
+
+- Host `_physics_process`: every `ENEMY_SYNC_INTERVAL` (0.1 s) broadcasts `_enemy_snapshot(index, position,
+  facing_yaw, health, dead)` for each guard; the encounter state is sent reliably whenever its status code changes
+  or every 0.5 s, and immediately on a roster change.
+- Client guards apply snapshots in `EnemyController.apply_network_state(pos, facing_yaw, health, dead)`: health goes
+  through `HealthPool.sync_health` (clamped, `health_changed` only, never `died`), the pose interpolates in
+  `_process` at 16/s (snap beyond 6 m), and a replicated death snaps to the normal tipped-over pose with the capsule
+  disabled. Clients read the same HUD/overlay accessors as the host.
+- Client encounter `apply_network_state(active, cleared, alive_count)` mirrors the host status and alive count and
+  emits `combat_started` / `combat_cleared` on the same transitions the host would. No client-side guard death
+  logic runs.
+
+**Player shots.** On a client (`NetworkSession.is_client()`), `PlayerCombat` still spends ammo, rolls spread,
+applies recoil, starts the attack pulse, and raycasts local replicas **for prediction only** (tracer end, hit
+marker, `_shots_hit`); it does not apply damage. It then calls
+`CombatSync.submit_player_shot(weapon_id, origin, directions)` with the camera origin and the per-pellet directions.
+The host validates and clamps the request (section 7.1), raycasts each direction with `PlayerCombat.HIT_MASK`
+excluding the shooter's proxy, applies `WeaponBallistics.compute_damage(data, distance)` through
+`collider.receive_hit(damage, end, normal, proxy.global_position)` (so guards lose health on the host and call their
+normal `receive_hit`), emits `EventBus.gunshot_fired(proxy, origin, tracer_end, tracer_hit, GUNSHOT_LOUDNESS)` for
+guard hearing and the host's own tracer, and broadcasts the first pellet's `_fx_player_shot(sender, origin,
+tracer_end, tracer_hit)`. On the host `broadcast_player_shot_fx(1, ...)` does the same for the host's own shots
+right after local resolution; the guard-hearing event for host shots is the normal local `gunshot_fired`.
+
+**Guard shots and damage to players.** The host's guards fire and raycast normally against any `PlayerController`
+(local player or proxy). A hit on a proxy calls `PlayerController.apply_damage` on the host, which in remote mode
+routes the amount to the owner through `PlayerSync.route_damage_to_owner`; a hit on the host's own player applies
+locally. Clients never run guard hitscan and never apply guard damage themselves.
+
+**FX.** `_fx_player_shot` and `_fx_enemy_shot` on clients re-emit `EventBus.gunshot_fired` with the shooter node
+resolved by peer id or guard index, so `CombatFx` draws the same tracers on every peer. A client ignores its own
+echoed `_fx_player_shot` (it already drew its prediction). Guard shots on clients are marksmanship-independent FX:
+the client's guard replica never fires, so the host's `_fx_enemy_shot` is the only source of guard tracers there.
+Replication of guard shot FX is not deterministically asserted by the network test.
+
+**Replica setters (pure, unit tested).** `HealthPool.sync_health(value)` and `VehicleDamage.sync_health(engine,
+body)` overwrite replica values from snapshots: clamp to `0..max`, emit `health_changed` only on an actual change,
+emit `engine_disabled` / `wrecked` once on a transition into the disabled state, and never emit `damaged`,
+`healed` or `died` (see sections 6.3 and 5.4).
+
+### 7.6 Co-op UI and status strings
+
+- **Main menu (`scenes/ui/main_menu.tscn` + `scripts/ui/main_menu.gd`):** a `CoopPanel` titled
+  `CO-OP SESSION   ·   LAN   ·   UP TO 3 PLAYERS` with `Callsign` (default `OUTLAW`), `Host address` (default
+  `127.0.0.1`), `Port` (default `27015`), buttons `HOST CO-OP SESSION` and `JOIN SESSION`, a status line and the
+  hint `Host first, then have up to two players join the same address and port. All players need the same build.
+  LAN only in this prototype.` The footer reads `BUILD 0.4.0   ·   GODOT 4.8-stable (official)   ·   CO-OP
+  NETWORKING PROTOTYPE`. Signals: `host_pressed(address, port, player_name)`, `join_pressed(address, port,
+  player_name)`; accessors: `get_coop_status_text()`, `set_coop_controls_enabled(enabled)`. The menu validates
+  with `NetRules` (`parse_port`, `is_valid_address`, `sanitize_player_name`) before emitting. Status line colours:
+  neutral grey (default), green (non-error status), red (error).
+- **Menu status strings** (UTF-8 source; em dash `—` and middle dot `·` are intentional, see
+  [CODING_STANDARDS.md](CODING_STANDARDS.md)): default `Solo: press PLAY. Co-op: host or join a LAN session.`;
+  validation `INVALID PORT — use 1024-65535.`, `INVALID ADDRESS — enter a host name or IP address.`; host failures
+  `HOST FAILED — could not open port <port> (error <n>).`; hosting `HOSTING on port <port> — waiting for up to 2
+  players...`; join start `Connecting to <addr>:<port>...`; join errors `JOIN FAILED — could not start the
+  connection (error <n>).`, `JOIN FAILED — host chose an unknown world '<key>'.`, `JOIN FAILED — <reason>`; end
+  reasons shown after returning to the menu: `Host ended the session.`, `Disconnected from host.`,
+  `Host closed the connection during join.`, `Connection timed out.`, `Could not reach host at <addr>:<port>.`,
+  `JOIN FAILED — Protocol mismatch — host is running a different build.`, `JOIN FAILED — Session is full (3 players
+  max).` The menu's `open()` resets the status line to the default and re-enables the co-op controls; a non-empty
+  `session_ended(reason)` is written after `open()` so the reason stays visible.
+- **HUD:** `CoopLabel` in the `InfoPanel` (objective line now `Milestone 05 — three-player co-op networking (LAN)`,
+  footer `v0.4.0 · CO-OP NETWORKING PROTOTYPE`). While `NetworkSession.is_online()` it is visible and shows
+  `CO-OP  ·  HOST|CLIENT  ·  n/3  ·  NAME / NAME` (names in slot order, `get_roster_names()`), refreshed with the
+  HUD's 10 Hz poll; offline it is hidden with empty text. Accessors: `get_coop_text()`, `is_coop_label_visible()`.
+  While online the HUD resolves the local player through `NetworkSession.get_local_player()` instead of the
+  group lookup, so every peer's HUD reports its own health/weapon/vehicle state. Driving a host-confirmed car on a
+  client shows the same vehicle panel (speed, gear, health, status) because the replica mirrors the host's
+  vehicles.
+- **F3 debug overlay:** in a session it appends a `NETWORK` block after the existing blocks:
+  `Mode           <mode>   Slot <slot>`, `Peers          <roster size> / 3`, `Roster         NAME / NAME`. It also
+  reads the local player through `NetworkSession.get_local_player()` while online.
+
+### 7.7 Limitations and boundaries
+
+- **LAN only:** no relay, NAT traversal, matchmaking, lobby, ready-up, chat, voice, dedicated server, reconnect or
+  mid-session resume. Everyone runs the same build/protocol version; a mismatch is rejected.
+- **Three players** (host + 2 clients) by `NetRules.MAX_PLAYERS`; the transport allows three client connections so
+  a fourth joiner gets the clean full-session rejection.
+- **Pause is local only;** pausing does not freeze other peers or the host's simulation. There is no shared pause
+  or vote-to-pause.
+- **Client-authoritative movement/ammo/fire-rate/regeneration:** the host validates the listed requests (shot
+  sender/state/weapon/origin/pellet cap/directions, vehicle enter/exit/reset range and driver identity, finite drive
+  input with a 0.3 s expiry) but does not simulate client locomotion, ammo counts or regeneration. This is not an
+  anti-cheat design.
+- **Predicted client feedback:** hit markers and tracers on a shooting client come from its local replicas before
+  the host's authoritative damage result arrives via guard health snapshots.
+- **Non-colliding proxies:** remote players are layer 2 with mask 0 so they cannot push or wreck host-authoritative
+  vehicles or collide with world geometry; they are visible to guard vision/shots. A proxy interpolating across the
+  world is not blocked by walls.
+- **No full state snapshot handshake:** late joiners converge from the periodic snapshots/heartbeats; a new client
+  sees the current encounter status, guard poses/health and vehicle drivers/poses shortly after loading, but there
+  is no replay of shot FX/events from before it joined.
+- **Host-close race:** a client may receive the transport disconnect before `_host_closed`, so its end reason may be
+  `Disconnected from host.` instead of `Host ended the session.`.
+- **Guard shot FX** are forwarded to clients as FX-only events and are not deterministically asserted by the
+  network integration test. Player shot FX, hit submission and damage are asserted.
+- **No co-op performance measurements:** the automated network test runs four headless peers on loopback; there
+  are no bandwidth, latency, jitter or co-op rendering measurements (see [PERFORMANCE.md](PERFORMANCE.md)).
+- **Single world:** only the existing `test_range` world is registered; the session stores `world_key` so another
+  world can be added to `Main.GAMEPLAY_SCENES` later.
+
+## 8. Test range
 
 `scenes/world/test_range.tscn` + `scripts/world/test_range.gd`.
 
 - Scene-authored parts: `WorldEnvironment` (procedural sky, ambient light, light fog, filmic tonemap), `Sun`
-  (`DirectionalLight3D`, energy 1.25, one 2048 shadow map, max distance 90 m), the `Player` instance at `(0, 0.05, 16)`,
-  two sedan instances and the combat yard:
+  (`DirectionalLight3D`, energy 1.25, one 2048 shadow map, max distance 90 m), the `Player` instance at `(0, 0.05, 16)`
+  (slot 0 spawn; co-op clients 1 and 2 are moved to `NetRules.SPAWN_POINTS[1]` `(-2.6, 0.05, 17)` and
+  `NetRules.SPAWN_POINTS[2]` `(2.6, 0.05, 17)` by `PlayerSync.setup_world`), two sedan instances and the combat yard:
   - `ParkedVehicle` at `(-5, 0.03, 10.5)` facing -Z: enterable, starts empty on the parking brake.
   - `TrafficVehicle`: `enterable = false`, `autopilot_enabled = true`, `cruise_speed = 8.0`, `route_loop = true`, starts
     at `(25, 0.03, -30)` facing +Z (`rotation.y = PI`). Its `route_waypoints` form an octagon on the **east side** of the
@@ -661,25 +1091,29 @@ the smoke test and debug overlay.
 Why generated geometry: the obstacle course can be iterated by editing one table, and the whole range adds no imported
 assets and stays tiny in the PCK.
 
-## 8. UI and telemetry
+## 9. UI and telemetry
 
 | Scene / script | Role |
 | --- | --- |
-| `scenes/ui/main_menu.tscn` / `main_menu.gd` | Title, Play, Quit (hidden only on legacy web), version/build footer (`BUILD <version> ... PLAYER + VEHICLE + COMBAT PROTOTYPE`). Emits `play_pressed`, `quit_pressed`. |
+| `scenes/ui/main_menu.tscn` / `main_menu.gd` | Title, solo Play, `CoopPanel` (callsign / host address / port, HOST CO-OP SESSION / JOIN SESSION, status line, same-build LAN hint), Quit (hidden only on legacy web), version/build footer (`BUILD <version>   ·   GODOT <engine>   ·   CO-OP NETWORKING PROTOTYPE`). Emits `play_pressed`, `host_pressed(address, port, player_name)`, `join_pressed(address, port, player_name)`, `quit_pressed`. |
 | `scenes/ui/loading_screen.tscn` / `loading_screen.gd` | Progress bar and status text; `set_progress()`, `show_error()`. |
 | `scenes/ui/pause_menu.tscn` / `pause_menu.gd` | Resume / Quit to menu. Emits `resume_pressed`, `quit_to_menu_pressed`. |
-| `scenes/ui/hud.tscn` / `hud.gd` (`class_name Hud`) | In-game panels: top-left `TEST RANGE` header + objective, bottom-left controls list, bottom-centre enter prompt, top-right weapon panel and west-yard encounter line, bottom-right health panel, centre `Crosshair` (`scripts/ui/crosshair.gd`). Visible only in gameplay. |
-| `scenes/ui/debug_overlay.tscn` / `debug_overlay.gd` | F3 performance panel. Samples engine `Performance` monitors every 0.25 s and appends PLAYER, COMBAT/Yard/Tracers and (while driving) VEHICLE blocks. |
+| `scenes/ui/hud.tscn` / `hud.gd` (`class_name Hud`) | In-game panels: top-left `TEST RANGE` header + objective + `CoopLabel`, bottom-left controls list, bottom-centre enter prompt, top-right weapon panel and west-yard encounter line, bottom-right health panel, centre `Crosshair` (`scripts/ui/crosshair.gd`). Visible only in gameplay. |
+| `scenes/ui/debug_overlay.tscn` / `debug_overlay.gd` | F3 performance panel. Samples engine `Performance` monitors every 0.25 s and appends PLAYER, COMBAT/Yard/Tracers, (while driving) VEHICLE and (while online) NETWORK blocks. |
 
-### 8.1 HUD (`Hud`)
+### 9.1 HUD (`Hud`)
 
-`Hud` is a read-only view: it polls the player group at 10 Hz (`REFRESH_INTERVAL = 0.1`) and never changes gameplay
-state. It has two modes:
+`Hud` is a read-only view: it polls the local player (group `player` offline, `NetworkSession.get_local_player()`
+online) at 10 Hz (`REFRESH_INTERVAL = 0.1`) and never changes gameplay state. It has two modes:
 
 - **On foot:** shows the movement/combat controls list, the weapon panel (weapon name, category, `mag  /  reserve`,
   status line), the west-yard encounter line, the health panel (health value and state word), the centre crosshair and
   the bottom-centre prompt `[E]  Enter <display name>` when `player.get_nearby_vehicle()` is non-null. The vehicle
   panel is hidden.
+  - **Co-op line:** while `NetworkSession.is_online()`, `CoopLabel` is visible under the objective and reads
+    `CO-OP  ·  HOST|CLIENT  ·  n/3  ·  NAME / NAME` (e.g. `CO-OP  ·  HOST  ·  2/3  ·  ALPHA / BRAVO`); names are in slot
+    order (`NetworkSession.get_roster_names()`), so client peer ids never affect the display. Offline the label is
+    hidden with empty text.
   - Weapon status strings: `READY`, `RELOADING  x.xS`, `LOW AMMO` (magazine at or below a quarter), `EMPTY — R TO
     RELOAD` (reserve available), `EMPTY` (no reserve), `DOWN` (dead).
   - Encounter line: `WEST YARD  ·  DORMANT`, `WEST YARD  ·  ACTIVE  ·  n/3 HOSTILES`, `WEST YARD  ·  CLEARED`
@@ -695,13 +1129,13 @@ state. It has two modes:
 
 Read-only accessors used by tests: `get_mode()` (`"on_foot"` / `"driving"`), `get_displayed_speed_kmh()`,
 `get_displayed_gear()`, `get_displayed_status()`, `get_displayed_vehicle_name()`, `is_enter_prompt_visible()`,
-`get_prompt_text()`, `is_vehicle_panel_visible()`, `get_speed_text()`, plus the combat set:
-`is_weapon_panel_visible()`, `is_health_panel_visible()`, `is_combat_controls_visible()`,
+`get_prompt_text()`, `is_vehicle_panel_visible()`, `get_speed_text()`, `get_coop_text()`, `is_coop_label_visible()`,
+plus the combat set: `is_weapon_panel_visible()`, `is_health_panel_visible()`, `is_combat_controls_visible()`,
 `get_displayed_weapon_name()`, `get_displayed_weapon_category()`, `get_displayed_magazine()`,
 `get_displayed_reserve()`, `get_weapon_status_text()`, `get_encounter_text()`, `get_displayed_health()`,
 `get_health_text()`, `is_crosshair_visible()`, `get_hit_marker_alpha()`, `is_aiming_displayed()`.
 
-### 8.2 Debug overlay
+### 9.2 Debug overlay
 
 `DebugOverlay` is toggled from `Main._input` only while `GameManager.is_in_gameplay()`, so it is unavailable in menus.
 It runs with `PROCESS_MODE_ALWAYS` to keep refreshing while paused. Besides the engine monitors it lists the player
@@ -711,9 +1145,11 @@ It runs with `PROCESS_MODE_ALWAYS` to keep refreshing while paused. Besides the 
   `Shots n fired, m hit`; a `Yard` line with `CombatEncounter` status and alive/total count when an encounter exists;
   and a `Tracers n active` line when `CombatFx` exists;
 - while the player is seated in a vehicle, a `VEHICLE <name>` block: speed in km/h with gear, engine/body percentages,
-  status, wheels in contact `n/4`, steering angle and handbrake state.
+  status, wheels in contact `n/4`, steering angle and handbrake state;
+- while `NetworkSession.is_online()`, a `NETWORK` block (v0.4.0): `Mode           <HOST|CLIENT>   Slot <slot>`,
+  `Peers          <roster size> / 3`, `Roster         NAME / NAME` (names in slot order).
 
-## 9. Input map
+## 10. Input map
 
 Defined in `project.godot` (`[input]`):
 
@@ -740,39 +1176,49 @@ handles `reset_vehicle`. While driving, `VehicleController._drive_from_input()` 
 throttle/steer, and `reset_vehicle` / `handbrake` are handled by the vehicle. `interact` is always read by
 `PlayerController`.
 
-## 10. Testing architecture
+## 11. Testing architecture
 
 - `tests/test_suite.gd` is a small base class with `check_true/false/equal/approx`; `tests/test_runner.gd` discovers
   every `test_*` method of each suite listed in `SUITE_PATHS`, creates a fresh instance per test and exits non-zero on
   failure. No third-party test framework.
-- Unit suites (`tests/unit/`, 114 tests): `test_player_state_machine.gd` (17), `test_game_manager.gd` (2),
-  `test_vehicle_damage.gd` (14), `test_traffic_path_follower.gd` (19), `test_vehicle_exit.gd` (9),
+- Unit suites (`tests/unit/`, 123 tests in 10 suites): `test_player_state_machine.gd` (17), `test_game_manager.gd`
+  (2), `test_vehicle_damage.gd` (14), `test_traffic_path_follower.gd` (19), `test_vehicle_exit.gd` (9),
   `test_weapon_state.gd` (14), `test_health_pool.gd` (8), `test_weapon_ballistics.gd` (9),
-  `test_enemy_state_machine.gd` (22).
+  `test_enemy_state_machine.gd` (22), `test_session_rules.gd` (9: `NetRules` slot/name/port/address/spawn/flag/pellet
+  rules plus `HealthPool.sync_health` and `VehicleDamage.sync_health`).
 - `tests/integration/smoke_flow.gd/.tscn` runs the real `main.tscn` headless and drives the complete flow: player
   locomotion, traffic motion/obstacle stop/resume, vehicle prompt/enter/drive/steer/brake/reverse/exit/re-entry, pause
   while driving, flip + reset, handbrake, wall crash and wreck flow, a traffic-vs-parked collision, on-foot combat
   (HUD, aim camera, firing, reload, weapon switching, automatic fire, activating and clearing the yard, taking damage,
   death/respawn/regeneration), the dormant-guard gating and an ambush wake on the inline-loaded world, plus the legacy
   inline-loader path used by single-threaded web builds (311 checks).
+- `tests/network/net_peer.gd/.tscn` + `tools/run_network_test.ps1` (v0.4.0) run the real `main.tscn` in **four
+  headless processes** on loopback: `host` (ALPHA, slot 0), `bravo` (BRAVO, slot 1), `charlie` (CHARLIE, slot 2) and
+  `reject` (ECHO, the 4th joiner and menu/error probes). Peers coordinate through flag files in `--flagdir` (not
+  stdout, which is block-buffered when redirected), run in real time (no `--fixed-fps`), have an 85 s per-peer
+  watchdog and a shared `abort` fail-fast flag; the orchestrator times out after 120 s by default and parses each
+  peer's `RESULT` line. 339 checks total (host 104, reject 31, bravo 126, charlie 78): menu validation, host/join, 4th
+  peer rejection, roster/HUD/overlay, proxies on every peer, movement, car enter/occupied-car rejection/drive/exit/
+  re-entry, replicated driving, shot ammo and guard damage (60 -> 36), routed player damage (30 hp, HUD `HURT`),
+  death/respawn, encounter `CLEARED`, pause (local), leave/disconnect and host quit-to-menu.
 - `tests/visual/capture_screens.gd/.tscn` runs the real `main.tscn` windowed, walks through menu, loading, on-foot
   gameplay, the driving/wreck flow and the combat sequence (aim at Guard A, fire, staged clear), writes 13 PNGs and
   `perf_native.json` into `artifacts/screenshots/` (git-ignored) and prints the same perf dictionary. The performance
-  sample is taken while driving.
+  sample is taken while driving. It exercises solo play only (no co-op capture).
 
 See [TESTING.md](TESTING.md) for commands and what is verified where.
 
-## 11. Extension points and boundaries
+## 12. Extension points and boundaries
 
 | Next system | Where it plugs in | Notes / constraints |
 | --- | --- | --- |
-| New gameplay world | `Main.GAMEPLAY_SCENES` + a scene under `scenes/world/` | Must run under `PROCESS_MODE_PAUSABLE`; register a title for the loading screen |
-| New player states | `PlayerStateMachine.State`, `update()`, unit tests, `PlayerController` | Add animation/input/network implications with the state (GDD/TDD section 4.2) |
-| New vehicles | `data/vehicles/<name>.tres` (`VehicleData`) + a scene under `scenes/vehicles/` with four `VehicleWheel3D`s and the same node names | Tuning should not require controller changes; add data-specific unit tests where rules change |
-| More traffic | Extra `sedan.tscn` instances with `autopilot_enabled`, `route_waypoints`, `enterable = false` | No lane graph or routing yet; routes are hand-authored world-space waypoints |
-| New weapons | `data/weapons/<name>.tres` (`WeaponData`) appended to `PlayerCombat.WEAPON_PATHS` | Shared hitscan interface; no model, animation or audio per weapon yet |
-| More enemies / new enemy archetypes | `EnemyStateMachine`, `EnemyController` `@export` tuning, `scenes/ai/enemy.tscn`, `CombatEncounter` | No navigation mesh or cover selection yet; guards walk straight toward targets. Hitboxes and damage flow become server/host authoritative later |
-| Networking | `scripts/multiplayer/` | Host-authoritative model from the GDD/TDD; `PlayerController`, `VehicleController` and `PlayerCombat` are local-only. With native PC only, standard desktop transports (for example ENet/UDP, or a relay service) are available instead of browser WebRTC; the transport is chosen in the networking prototype and nothing in the current code assumes one |
+| New gameplay world | `Main.GAMEPLAY_SCENES` + a scene under `scenes/world/` | Must run under `PROCESS_MODE_PAUSABLE`; register a title for the loading screen. Co-op clients load whatever `world_key` the host sends, so the key must exist on every peer |
+| New player states | `PlayerStateMachine.State`, `update()`, unit tests, `PlayerController` | Add animation/input/network implications with the state (GDD/TDD section 4.2); replicated flags live in `NetRules.pack_flags` / `PlayerController.apply_remote_state` |
+| New vehicles | `data/vehicles/<name>.tres` (`VehicleData`) + a scene under `scenes/vehicles/` with four `VehicleWheel3D`s and the same node names | Tuning should not require controller changes; add data-specific unit tests where rules change. In co-op every `VehicleController` in group `vehicles` is replicated automatically via `VehicleSync` (deterministic name-sorted index); replica physics lives in `VehicleController` |
+| More traffic | Extra `sedan.tscn` instances with `autopilot_enabled`, `route_waypoints`, `enterable = false` | No lane graph or routing yet; routes are hand-authored world-space waypoints. In co-op autopilot runs on the host only; clients see replicas |
+| New weapons | `data/weapons/<name>.tres` (`WeaponData`) appended to `PlayerCombat.WEAPON_PATHS` | Shared hitscan interface; no model, animation or audio per weapon yet. `CombatSync` loads the same `WEAPON_PATHS` at startup to validate client shots, so a new weapon is automatically accepted; pellet count is capped at `NetRules.MAX_PELLETS` per shot |
+| More enemies / new enemy archetypes | `EnemyStateMachine`, `EnemyController` `@export` tuning, `scenes/ai/enemy.tscn`, `CombatEncounter` | No navigation mesh or cover selection yet; guards walk straight toward targets. In co-op the host is authoritative for guard AI and damage; clients run replicas via `CombatSync` (index-sorted guards) |
+| Networking | `scripts/multiplayer/` (`NetRules`, `NetworkSession`, `PlayerSync`, `VehicleSync`, `CombatSync`) | The v0.4.0 LAN prototype uses ENet via Godot's high-level multiplayer. Extend by adding validated RPCs (and bump `NetRules.PROTOCOL_VERSION`); future work: relay/NAT traversal, reconnect, full state snapshot, host validation of client movement, lobby/chat, dedicated server. See section 7 |
 | World streaming / save / audio | `maps/`, `data/`, `scripts/systems/` | Not implemented; add their docs (`WORLD_STREAMING.md`, `SAVE_SYSTEM.md`, `NETWORKING.md`) with the first real implementation |
 | Settings / launcher UI | `scenes/ui/` | Menus are passive views driven by `Main`; keep that split |
 
@@ -780,12 +1226,22 @@ See [TESTING.md](TESTING.md) for commands and what is verified where.
 lights; reuse materials; avoid per-frame allocations and scene-tree searches in hot paths; keep gameplay logic within
 the frame budget (16.67 ms at 60 FPS). Current measurements and their limits are in [PERFORMANCE.md](PERFORMANCE.md).
 
-## 12. Known engine-level quirks and physics notes
+## 13. Known engine-level quirks and physics notes
 
 - **ObjectDB leak warning:** in headless runs that use `ResourceLoader.load_threaded_request()` and then quit, Godot 4.8
   prints `WARNING: 1 ObjectDB instance was leaked at exit` (one `RefCounted`). A standalone probe that only calls the
   threaded loader and quits reproduces it, so it is treated as engine behaviour rather than a game leak; direct scene
-  runs and runs without threaded loading do not print it. Exit codes are unaffected.
+  runs and runs without threaded loading do not print it. Exit codes are unaffected. The v0.4.0 network peer logs
+  show the same single warning on the three peers that load the world (host, bravo, charlie); the reject peer that
+  never loads the world has none.
+- **Co-op proxy collisions:** remote player proxies are `CharacterBody3D` on layer 2. With mask 0 they never collide
+  with world geometry or vehicles, so a client's interpolated body cannot push about the host-authoritative car it is
+  entering or drive through it. The player mask 25 keeps local players colliding with cars and guards. Vehicle mask
+  17 (world + vehicle) replaced 19 (world + player + vehicle) when this was fixed.
+- **Freezing client vehicle replicas:** a `VehicleBody3D` frozen with `FREEZE_MODE_KINEMATIC` still receives physics
+  body-state syncs from the physics server and produced NaN wheel transforms. Replicas use `FREEZE_MODE_STATIC`,
+  which never receives body syncs; the scripted transform is applied only through `apply_network_snapshot` /
+  `_process_network_replica`. Replicas also refuse local `reset_upright()` and input.
 - **Rigid body teleports:** a `RigidBody3D` transform written from input/physics callbacks is reverted by the physics
   server. Any teleport of a vehicle (reset, tests) must be applied inside `_integrate_forces()` through the body state.
 - **Character body collision after teleport:** disabling and re-enabling a `CollisionShape3D` in the same frame as a

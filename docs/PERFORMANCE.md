@@ -1,19 +1,19 @@
 # Performance
 
-How performance is measured in Project Outlaw, the numbers recorded for **v0.3.0**, and what those numbers do *not*
+How performance is measured in Project Outlaw, the numbers recorded for **v0.4.0**, and what those numbers do *not*
 prove. Earlier versions are kept as history.
 
 > **Platform note (2026-12-29):** native PC (Windows x86_64) is the only supported target. The web measurements in
 > section 5 are kept as historical v0.1.0 data from the retired browser-first phase and are no longer tracked.
 
 > Short version: the test range is still tiny (one shadowed sun, blockout boxes, two primitive-built sedans and a
-> three-guard combat yard) and runs far above 60 FPS on the development machine (RTX 2060 SUPER). Four v0.3.0 samples
-> taken **while driving** (146-148 draw calls, 6,662-6,686 primitives, 334 nodes, 80.0-80.4 MB static memory):
-> 1067-1208 uncapped FPS in three runs and a fourth run reading **707 fps** (the one stored in the local
-> `perf_native.json`), with 1.278-3.239 ms process time and 0.387-0.847 ms physics time. The 707 fps sample is treated
-> as an outlier / run-to-run variance rather than a regression. That says the rendering/physics path and telemetry
-> work; it says nothing yet about the GDD/TDD target hardware (Ryzen 3 1200 / GTX 1650 / 8 GB RAM / HDD at 1080p) or
-> about a populated city.
+> three-guard combat yard) and runs far above 60 FPS on the development machine (RTX 2060 SUPER). The single v0.4.0
+> capture sample, taken **while driving solo** (146 draw calls, 6,694 primitives, 354 nodes, 81.4 MB static memory,
+> 55.6 MB video memory), reads **1112 uncapped FPS**, 3.214 ms process time and 0.678 ms physics time. v0.4.0 is a
+> **single sample** (not a repeated range) and it exercises **solo play only** - co-op is not rendered or measured here:
+> the automated network test runs four headless peers on loopback. That says the rendering/physics path and telemetry
+> work; it says nothing yet about the GDD/TDD target hardware (Ryzen 3 1200 / GTX 1650 / 8 GB RAM / HDD at 1080p),
+> about a populated city, or about network bandwidth, latency and co-op rendering cost.
 
 ## 1. Targets (from the GDD/TDD)
 
@@ -54,20 +54,24 @@ traffic car and a three-guard combat yard and is far below full-game scope.
   active tracer count when `CombatFx` exists
 - A `VEHICLE` block while the player is driving (v0.2.0): vehicle name, speed (km/h) and gear, engine/body
   percentages, status, wheels in contact `n/4`, steering angle and handbrake state
+- A `NETWORK` block while a co-op session is active (v0.4.0): `Mode` (`HOST` / `CLIENT`) and local `Slot`, `Peers`
+  (connected players / `3`), and the `Roster` names in slot order. In solo play the block is absent, so the solo
+  overlay looks exactly as in v0.3.0
 
 Values a platform does not report simply read `0` (seen on the legacy web build for static memory).
 
 ### 2.2 Automated capture
 
-`tests/visual/capture_screens.tscn` opens the real application in a window and walks through menu, loading, on-foot
-movement, vehicle prompt, driving, debug overlay while driving, pause while driving, wrecked vehicle HUD, the combat
-sequence (exit the wreck, aim at Guard A, fire one aimed round, staged yard clear) and return to menu (13 shots). It
-samples the same monitors once (`_collect_perf()`) right after `06_vehicle_driving.png` (2.2 s of throttle in the
+`tests/visual/capture_screens.tscn` opens the real application in a window and walks through **solo** menu, loading,
+on-foot movement, vehicle prompt, driving, debug overlay while driving, pause while driving, wrecked vehicle HUD, the
+combat sequence (exit the wreck, aim at Guard A, fire one aimed round, staged yard clear) and return to menu (13 shots).
+It samples the same monitors once (`_collect_perf()`) right after `06_vehicle_driving.png` (2.2 s of throttle in the
 sedan; the sample is **still taken while driving**), prints one `CAPTURE perf={...}` line and writes `perf_native.json`
-next to the screenshots in `artifacts/screenshots/` (git-ignored). Run it with:
+next to the screenshots in `artifacts/screenshots/` (git-ignored). There is no co-op capture and the performance sample
+never includes a second player, proxies or network snapshots. Run it with:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -WithVisualCapture
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -SkipUnit -SkipIntegration -SkipNetwork -WithVisualCapture
 # or directly:
 & 'G:\Tools\Godot\4.8-stable\Godot_v4.8-stable_win64_console.exe' --path . --disable-vsync res://tests/visual/capture_screens.tscn
 ```
@@ -82,8 +86,11 @@ only the six shots taken so far).
 
 The integration smoke test prints `nodes`, `static_mem`, and zeroes for rendering monitors. `--headless` uses a dummy
 display, so FPS, draw calls and video memory there are meaningless; only node count and static memory are useful. The
-last v0.3.0 run reported `nodes=334 static_mem=61.9 MB` (up from 259 nodes / 58.5 MB in v0.2.0: the combat yard, three
-guards with their visual/collision nodes, `CombatFx`, the player's `Combat` node and the crosshair).
+v0.4.0 full run reported **`nodes=354 static_mem=63.3 MB video_mem=0.0 MB fps=3092 draw_calls=0 primitives=0`**
+(smoke test runs solo; up from 334 nodes / 61.9 MB in v0.3.0, which was up from 259 nodes / 58.5 MB in v0.2.0). The 20
+extra nodes are the new main-menu co-op panel, the HUD `CoopLabel`, and the `NetworkSession` autoload with its three
+sync children (`Players`, `Vehicles`, `Combat`); the multiplayer scripts add about 1.4 MB of static memory. The
+`fps=3092` value is meaningless headless telemetry, not a performance measurement.
 
 ## 3. Measurement environment
 
@@ -98,12 +105,47 @@ guards with their visual/collision nodes, `CombatFx`, the player's `Combat` node
 | Native run | From source with the editor binary (`capture_screens.tscn`), vsync disabled, window 1280x720 (project viewport 1920x1080 with `canvas_items` stretch), screenshots 1280x720 |
 | Web run (legacy, historical) | Release web export served over HTTP by `tools/serve_web.mjs`, opened in the OpenCode desktop browser (Chromium-based, WebGL 2 / OpenGL ES 3.0), values read from F3 overlay screenshots. The web target is retired and not measured further |
 
-## 4. Native results (v0.3.0 test range, sampled while driving)
+## 4. Native results (solo test range, sampled while driving)
 
-Four capture runs on the v0.3.0 tree (three earlier runs plus the final full-test run); Run 4 is the sample stored in
-the local `artifacts/screenshots/perf_native.json`:
+**v0.4.0 - single capture sample (2027-01-01)**, stored in the local `artifacts/screenshots/perf_native.json`. The
+capture ran solo (no co-op session); it is one sample, not a run-to-run range:
 
-| Metric | Run 1 | Run 2 | Run 3 | Run 4 (final JSON) |
+| Metric | v0.4.0 (single sample) |
+| --- | --- |
+| FPS (vsync off, uncapped) | **1,112** |
+| Process frame time | 3.214 ms |
+| Physics time | 0.678 ms |
+| Draw calls | 146 |
+| Primitives | 6,694 |
+| Objects | 455 |
+| Nodes | 354 |
+| Static memory | 81.4 MB |
+| Video memory | 55.6 MB |
+| Renderer / driver | `gl_compatibility` / `opengl3` |
+| Adapter | NVIDIA GeForce RTX 2060 SUPER |
+| Window / viewport | 1280x720 / 1920x1080 |
+
+Notes:
+
+- The sample is taken 2.2 s into driving the sedan toward the far wall, with the chase camera behind the car - the same
+  capture step as v0.3.0. The world also contains the dormant combat yard (three guards, cover crates,
+  `CombatEncounter`, `CombatFx`); the sample fires no weapon and has no second player, proxies or network snapshots.
+- Compared with the v0.3.0 stored JSON (334 nodes, 80.1 MB static memory, 441 objects, 148 draw calls, 6,686
+  primitives), the v0.4.0 driving view adds 20 nodes (main-menu co-op panel, HUD `CoopLabel`, and the `NetworkSession`
+  autoload with its `Players` / `Vehicles` / `Combat` children) and about 1.3 MB of static memory, with 14 more
+  objects, 2 fewer draw calls and 8 more primitives. Those 20 nodes are counted even in solo because the menu and
+  autoload exist while offline.
+- Video memory reads 55.6 MB (v0.3.0 range 31.1-47.4 MB) and process time 3.214 ms: both were already noisy across
+  v0.3.0 runs, and one sample cannot separate drift from variance. The 1,112 fps value sits inside the v0.3.0
+  cluster's 707-1208 fps spread, so there is no sign of a rendering regression from the co-op addition - but this is
+  one sample, not a benchmark, and **no co-op/networked frame cost has been measured**.
+- `Frame` is engine process time, not GPU frame time. `TIME_PROCESS` is a sample and is not additive with FPS. Treat
+  FPS, timings and memory as smoke signals, not benchmarks.
+
+**v0.3.0 history (2026-12-31).** Four capture runs on the v0.3.0 tree (three earlier runs plus the final full-test
+run); Run 4 is the sample that was stored in `perf_native.json` at v0.3.0:
+
+| Metric | Run 1 | Run 2 | Run 3 | Run 4 (v0.3.0 final JSON) |
 | --- | --- | --- | --- | --- |
 | FPS (vsync off, uncapped) | 1208 | 1170 | 1067 | **707** |
 | Process frame time | 1.278 ms | 1.705 ms | 2.007 ms | 3.239 ms |
@@ -118,24 +160,12 @@ the local `artifacts/screenshots/perf_native.json`:
 | Adapter | NVIDIA GeForce RTX 2060 SUPER | same | same | same |
 | Window / viewport | 1280x720 / 1920x1080 | same | same | same |
 
-Notes:
-
-- The samples are taken 2.2 s into driving the sedan toward the far wall, with the chase camera behind the car. The
-  world now also contains the combat yard (three patrolling guards, cover crates, `CombatEncounter`, `CombatFx`); the
-  guards' perception is disabled while the yard is dormant, and the driving sample does not fire a weapon, so this is
-  still a driving view rather than a firefight measurement.
-- **The 707 fps run is an outlier** relative to the 1067-1208 fps cluster, and it also shows the highest process time
-  (3.239 ms) and video memory (47.4 MB). Nothing in the tree changed between Runs 3 and 4 (test/smoke timing fixes and
-  documentation only); it is recorded honestly as run-to-run variance on a sub-millisecond uncapped frame. The stored
-  `perf_native.json` is this run, so compare against the full four-run range rather than the single JSON value.
+- The v0.3.0 707 fps run was treated as an outlier relative to the 1067-1208 fps cluster (highest process time and
+  video memory too, with nothing in the tree changed between Runs 3 and 4).
 - Compared with v0.2.0 (146 draw calls, 6,686 primitives, 451 objects, 259 nodes, 77.1 MB static memory), the v0.3.0
-  driving view adds 75 nodes and about 3 MB of static memory (guards, combat scripts and resources, HUD crosshair) while
-  draw calls, primitives and objects stay in the same narrow band. Geometry counters moved by at most 2 draw calls and
-  24 primitives between v0.3.0 runs.
-- `Frame` is engine process time, not GPU frame time; with vsync off and FPS between ~700 and ~1200 the implied frame
-  cost is roughly 0.8-1.4 ms. `TIME_PROCESS` is a sample and is not additive with FPS. Treat FPS, timings and memory as
-  smoke signals, not benchmarks.
-- The v0.1.0 table below is kept for comparison:
+  driving view added 75 nodes and about 3 MB of static memory (guards, combat scripts and resources, HUD crosshair)
+  while draw calls, primitives and objects stayed in the same narrow band.
+- v0.1.0 table (kept for comparison):
 
 | Metric | v0.1.0 run-to-run range (3 runs) | v0.1.0 latest JSON (spawn area, on foot) |
 | --- | --- | --- |
@@ -149,14 +179,16 @@ Notes:
 | Static memory | 73.7 - 74.1 MB | 74.1 MB |
 | Video memory | 31.1 - 57.5 MB | 31.1 MB |
 
-- The v0.3.0 release executable was launched (window/process checked) but no gameplay or performance numbers were
-  recorded from it: the figures above come from the editor binary CLI, not from the exported release binary.
+- The v0.4.0 release executable was only booted headlessly (`--headless --quit`, exit 0 within 20 s) and the v0.3.0
+  one was only launched (window/process checked); no gameplay or performance numbers were recorded from either
+  exported binary. All figures above come from the editor binary CLI, not from the exported release binary.
 
 ## 5. Legacy web results (v0.1.0 release web export, F3 overlay, first load; retired target, historical record)
 
 The web export and this dataset are no longer maintained or part of acceptance testing. They are kept because they were
 recorded for v0.1.0 and because the numbers are still useful if browser delivery is ever reconsidered. The v0.2.0
-vehicle code and the v0.3.0 combat code have not been measured or tested on web.
+vehicle code, the v0.3.0 combat code and the v0.4.0 co-op networking code have not been measured or tested on web (the
+ENet co-op transport is desktop-only).
 
 | Metric | Observed in F3 overlay |
 | --- | --- |
@@ -180,68 +212,86 @@ Notes:
   Treat native and web counters as approximate rather than strictly comparable.
 - The same caveats apply as native: development machine GPU, tiny scene, embedded browser, not the target hardware.
 
-## 6. Build sizes (v0.3.0)
+## 6. Build sizes (v0.4.0)
 
 | Output | Size |
 | --- | --- |
-| `exports/windows/ProjectOutlaw.exe` (release, embedded PCK) | **104,642,392 bytes (~99.8 MiB)** |
-| PCK contents (v0.3.0 export log) | 10 scenes, 27 scripts, 1 shader, 4 data resources (`data/vehicles/sedan.tres` and `data/weapons/{pistol,shotgun,carbine}.tres`) and 1 icon (plus Godot's remap/index entries); no tests, docs, artifacts or tools |
+| `exports/windows/ProjectOutlaw.exe` (release, embedded PCK) | **104,693,312 bytes (~99.8 MiB)** |
+| PCK contents (v0.4.0 export log) | 10 scenes, 32 scripts (27 single-player + 5 multiplayer), 1 shader, 4 data resources (`data/vehicles/sedan.tres` and `data/weapons/{pistol,shotgun,carbine}.tres`) and 1 icon (plus Godot's remap/index entries); no tests, docs, artifacts or tools |
+| `exports/windows/ProjectOutlaw.exe` (v0.3.0, history) | 104,642,392 bytes (~99.8 MiB); 10 scenes, 27 scripts, 1 shader, 4 data resources, 1 icon |
 | `exports/windows/ProjectOutlaw.exe` (v0.2.0, history) | 104,577,864 bytes (~99.7 MiB); 9 scenes, 17 scripts, 1 shader, 1 vehicle data resource, 1 icon |
 | `exports/windows/ProjectOutlaw.exe` (v0.1.0, history) | 104,520,424 bytes (~99.7 MiB); 8 scenes, 10 scripts, 1 shader, 1 icon |
 | Legacy `exports/browser/` (v0.1.0, retired) | 30.9 MB (32,012,415-byte `index.wasm` + 80,604-byte `index.pck` + 283 KB JS + icons/worklets) |
 
-The v0.3.0 executable is 64,528 bytes (~63 KiB) larger than v0.2.0: one new scene (`enemy.tscn`), ten new scripts
-(combat, AI, crosshair), three weapon data resources and the extended scenes/scripts are text/serialized resources,
-while the engine runtime dominates the embedded PCK.
+The v0.4.0 executable is 50,920 bytes (~50 KiB) larger than v0.3.0: five new multiplayer scripts
+(`net_rules.gd`, `network_session.gd`, `player_sync.gd`, `vehicle_sync.gd`, `combat_sync.gd`), the co-op menu/HUD
+nodes, and the extended player/vehicle/combat/AI scripts are text/serialized resources, while the engine runtime and
+embedded PCK still dominate the file size. No new assets, libraries or export templates were added (ENet is part of
+the Godot runtime that was already included).
 
 Legacy web context: browser download weight was dominated by the engine WASM (~30.5 MiB uncompressed). Neither the web
 output nor its hosting is part of the current target.
 
 ## 7. What these numbers prove - and what they do not
 
-**Proven for v0.3.0**
+**Proven for v0.4.0**
 
-- The Compatibility renderer path works on desktop OpenGL in native Windows runs, including the chase camera, the
-  13-screen capture flow, the wrecked-vehicle state and the over-the-shoulder aim view with tracers, hit marker and the
-  combat HUD.
-- The F3 overlay and `perf_native.json` provide usable telemetry for the native PC target, now including a `COMBAT` /
-  `Yard` / `Tracers` block while on foot and the existing `VEHICLE` block while driving; the JSON sample is still taken
-  while driving.
-- The test range with both sedans, three guards and the combat yard is still cheap on the development machine: 146-148
-  draw calls, 6,662-6,686 primitives, 334 nodes, 0.387-0.847 ms physics time, 80.0-80.4 MB static memory and 707-1208
-  uncapped FPS while driving.
+- The Compatibility renderer path still works on desktop OpenGL in native Windows runs: the solo 13-screen capture
+  flow, chase camera, wrecked-vehicle state, aim view with tracers, hit marker and the combat HUD are unchanged and
+  still render.
+- The F3 overlay and `perf_native.json` provide usable telemetry for the native PC target; the overlay gained the
+  `NETWORK` block for co-op sessions and the JSON sample is still taken solo while driving (unchanged capture path).
+- The solo test range with both sedans, three guards, the combat yard and the new co-op code loaded but offline is
+  still cheap on the development machine in the single v0.4.0 sample: 146 draw calls, 6,694 primitives, 354 nodes,
+  0.678 ms physics time, 81.4 MB static memory, 55.6 MB video memory and 1,112 uncapped FPS while driving.
+- Adding the multiplayer scripts, co-op menu nodes and `NetworkSession` autoload therefore did not show a measurable
+  rendering-cost regression in that sample (+20 nodes, +1.3 MB static memory, draw calls within the previous band).
 
 **Not proven / not measured yet**
 
+- **Co-op / networked performance:** no frame rate, frame time, draw-call or memory sample has been recorded with a
+  live session, second/third players, proxies, guard proxies, a client-driven car or replicated traffic. The four-peer
+  network test is headless on loopback and measures correctness, not performance.
+- **Network cost:** no bandwidth (bytes/s per peer), latency, jitter, packet-loss or snapshot-size measurements exist
+  for the 20 Hz player/vehicle snapshots, 10 Hz guard snapshots, 30 Hz drive input and 0.5 s heartbeats. A populated
+  co-op session on a real LAN should be profiled before those cadences are tuned.
 - On-foot/combat performance as a separate sample: the automated JSON sample is taken while driving, and the walk
   through the combat sequence is only captured as screenshots. The F3 `COMBAT` block is visible in the overlay, but no
   firefight performance figure has been recorded.
+- Run-to-run stability on v0.4.0: only **one** capture sample was taken (1,112 fps / 55.6 MB video memory / 3.214 ms
+  process time); the v0.3.0 four-run spread (707-1208 fps, 31.1-47.4 MB video memory) shows how noisy single samples
+  are on this uncapped frame.
 - 1080p performance (native capture used a 1280x720 window).
 - Any performance on the GDD/TDD target machine (Ryzen 3 1200 / GTX 1650 / 8 GB / HDD) or on low-end integrated GPUs.
 - Release-binary native performance, long-session memory growth, loading times, or asset-streaming cost (no streamed
   assets yet).
-- Whether FPS, timing and video-memory figures are stable across many runs or long sessions: four runs were sampled on
-  v0.3.0; geometry and node counts were tight (146-148 draw calls, 6,662-6,686 primitives, 334 nodes) while FPS spanned
-  707-1208 and video memory 31.1-47.4 MB, with the final run slower on every timing metric.
 - CPU/GPU split, shader compilation stutter, thermal throttling or memory growth when many vehicles, the city, NPCs,
-  audio and networking exist. Those systems will need their own budgets against GDD/TDD sections 13.2-13.5.
+  audio and larger networked sessions exist. Those systems will need their own budgets against GDD/TDD sections
+  13.2-13.5.
 - Frame-time percentiles (1% low, 0.1% low). Only instantaneous averages are available today; adding a frame-time
   history/percentile readout to the overlay is a sensible next step before city-scale content lands.
 
 ## 8. Regression practice
 
 1. Run `tools/run_tests.ps1 -WithVisualCapture` after any change to rendering, light count, material count, scene
-   geometry, vehicles, combat effects, AI per-frame work, or per-frame scripts.
+   geometry, vehicles, combat effects, AI per-frame work, or per-frame scripts. Run `tools/run_tests.ps1` (which
+   includes the 4-peer network test) after any change to multiplayer scripts, RPCs, sync cadences, physics layers or
+   co-op UI.
 2. Compare `artifacts/screenshots/perf_native.json` (this file's table) with the previous run on the same machine.
 3. Record notable changes in section 9 with the date, build/commit and machine.
-4. Treat large jumps in draw calls, primitives, node count or static memory as review items even when FPS still looks high.
+4. Treat large jumps in draw calls, primitives, node count or static memory as review items even when FPS still looks
+   high.
 5. Treat a single FPS/timing outlier on an uncapped sub-millisecond frame as a signal to re-run before calling it a
-   regression (the 707 fps run above); keep the stored JSON and report it honestly.
+   regression (the v0.3.0 707 fps run); keep the stored JSON and report it honestly. With one sample per milestone,
+   do not compare FPS across versions as if it were a benchmark.
+6. When co-op performance is finally measured, record session size, role (host/client), peer count, network condition
+   and whether measurements are taken on the host or a client.
 
 ## 9. History
 
 | Version | Date | Machine | Draw calls | Primitives | Nodes | Static mem | Video mem | FPS (uncapped) | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.4.0 | 2027-01-01 | Ryzen 5 3600 / RTX 2060 SUPER / 15.9 GB / Win10 | 146 | 6,694 | 354 | 81.4 MB | 55.6 MB | 1112 | Test range solo (co-op code loaded but offline), sampled while driving the sedan after 2.2 s throttle, 1280x720, editor binary CLI, vsync off (**single sample**; process 3.214 ms, physics 0.678 ms, objects 455; no co-op/networked measurement) |
 | 0.3.0 | 2026-12-31 | Ryzen 5 3600 / RTX 2060 SUPER / 15.9 GB / Win10 | 146-148 | 6,662-6,686 | 334 | 80.0-80.4 MB | 31.1-47.4 MB | 707-1208 | Test range with combat yard, sampled while driving the sedan after 2.2 s throttle, 1280x720, editor binary CLI, vsync off (4 runs; stored JSON = 707 fps outlier, process 1.278-3.239 ms, physics 0.387-0.847 ms, objects 439-441) |
 | 0.2.0 | 2026-12-30 | Ryzen 5 3600 / RTX 2060 SUPER / 15.9 GB / Win10 | 146 | 6,686 | 259 | 77.1 MB | 32.1-50.4 MB | 1191-1226 | Test range, sampled while driving the sedan after 2.2 s throttle, 1280x720, editor binary CLI, vsync off (2 runs; process 1.254-1.287 ms, physics 0.259-0.367 ms) |
 | 0.1.0 | 2026-12-29 | Ryzen 5 3600 / RTX 2060 SUPER / 15.9 GB / Win10 | 80 | 55,140 | 158 | 73.7-74.1 MB | 31.1-57.5 MB | 1101-1492 | Test range, 1280x720, editor binary CLI, vsync off (3 runs; latest after native-PC direction change) |

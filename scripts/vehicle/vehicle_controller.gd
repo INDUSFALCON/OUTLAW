@@ -22,9 +22,12 @@ signal engine_failed
 signal vehicle_wrecked
 signal reset_performed
 
-## Physics layer 5 ("vehicle") and layers world(1) + player(2) + vehicle(16).
+## Physics layer 5 ("vehicle") and layers world(1) + vehicle(16). Players still
+## collide with cars because the player mask includes the vehicle layer; remote
+## co-op proxies (mask 0, layer 2) deliberately stay out of the vehicle mask so
+## an interpolating proxy can never shove or wreck a host-authoritative car.
 const COLLISION_LAYER_VEHICLE := 16
-const COLLISION_MASK_VEHICLE := 19
+const COLLISION_MASK_VEHICLE := 17
 ## Minimum seconds between two damage-applying impacts.
 const IMPACT_COOLDOWN := 0.25
 ## How often a grounded, upright pose is recorded as the reset target.
@@ -76,6 +79,24 @@ var _safe_timer: float = 0.0
 ## input handling is reverted by the physics server.
 var _pending_teleport: bool = false
 var _teleport_transform: Transform3D = Transform3D.IDENTITY
+
+# --- Multiplayer (Milestone 05) -------------------------------------------------
+## Snap distance (m): larger corrections teleport instead of interpolating.
+const REPLICA_SNAP_DISTANCE := 4.0
+const REPLICA_LERP_RATE := 18.0
+## Co-op client: frozen kinematic copy driven by host snapshots.
+var _network_replica: bool = false
+var _network_index: int = -1
+var _has_replica_snapshot: bool = false
+var _replica_target_transform: Transform3D = Transform3D.IDENTITY
+var _replica_linear_velocity: Vector3 = Vector3.ZERO
+var _replica_angular_velocity: Vector3 = Vector3.ZERO
+## Host: latest 30 Hz driving input from a remote proxy driver.
+var _remote_throttle: float = 0.0
+var _remote_steer: float = 0.0
+var _remote_handbrake: bool = false
+var _remote_input_age: float = 0.0
+var _has_remote_input: bool = false
 
 
 func _ready() -> void:
@@ -143,12 +164,130 @@ func exit_driver() -> Node3D:
 	_steer_command = 0.0
 	_handbrake_active = false
 	_is_braking = false
+	clear_remote_drive_input()
 	if _chase_camera != null:
 		_chase_camera.set_active(false)
 	if autopilot_enabled and not route_waypoints.is_empty():
 		_follower.configure(route_waypoints, route_loop, cruise_speed, global_position)
 	driver_exited.emit(driver)
 	return driver
+
+
+## Network-side seat change: seats [param driver] (or clears with null) without
+## touching the local chase camera. Used on the host for remote proxy drivers
+## and on clients for other peers' drivers; the host broadcasts the change so
+## every peer reaches the same driver state.
+func set_network_replica_driver(driver: Node3D) -> void:
+	if driver == _driver:
+		return
+	var previous := _driver
+	_driver = driver
+	_steer_value = 0.0
+	if driver == null:
+		clear_remote_drive_input()
+		_throttle_command = 0.0
+		_steer_command = 0.0
+		_handbrake_active = false
+		_is_braking = false
+		if autopilot_enabled and not route_waypoints.is_empty():
+			_follower.configure(route_waypoints, route_loop, cruise_speed, global_position)
+		if previous != null:
+			driver_exited.emit(previous)
+	else:
+		sleeping = false
+		clear_remote_drive_input()
+		driver_entered.emit(driver)
+
+
+## Host: latest driving input from a remote proxy driver (clamped, expires
+## after [constant NetRules.DRIVE_INPUT_TTL] without a fresh packet).
+func set_remote_drive_input(throttle: float, steer: float, handbrake: bool) -> void:
+	if not is_finite(throttle) or not is_finite(steer):
+		return
+	_remote_throttle = clampf(throttle, -1.0, 1.0)
+	_remote_steer = clampf(steer, -1.0, 1.0)
+	_remote_handbrake = handbrake
+	_remote_input_age = 0.0
+	_has_remote_input = true
+
+
+func clear_remote_drive_input() -> void:
+	_has_remote_input = false
+	_remote_throttle = 0.0
+	_remote_steer = 0.0
+	_remote_handbrake = false
+	_remote_input_age = 0.0
+
+
+# --- Network replica (co-op client) ----------------------------------------------
+
+## Client: freezes the body into a kinematic copy of the host's vehicle.
+func set_network_replica(enabled: bool) -> void:
+	if _network_replica == enabled:
+		return
+	_network_replica = enabled
+	if enabled:
+		# STATIC freeze: a frozen KINEMATIC VehicleBody3D still receives body
+		# state syncs, which produced NaN wheel transforms and stalled the
+		# client physics step. A static body never syncs, so the wheel nodes
+		# keep their resting pose and ride along with the body transform.
+		freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+		freeze = true
+		sleeping = false
+		_has_replica_snapshot = false
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		clear_remote_drive_input()
+		for wheel: VehicleWheel3D in _wheels:
+			wheel.engine_force = 0.0
+			wheel.brake = 0.0
+			wheel.steering = 0.0
+	else:
+		freeze = false
+		_has_replica_snapshot = false
+
+
+func is_network_replica() -> bool:
+	return _network_replica
+
+
+func set_network_index(index: int) -> void:
+	_network_index = index
+
+
+func get_network_index() -> int:
+	return _network_index
+
+
+## Client: applies one 20 Hz host snapshot; [method _physics_process] glides
+## the frozen body toward it. Health changes replicate through VehicleDamage.
+func apply_network_snapshot(snapshot_transform: Transform3D, lin_vel: Vector3, ang_vel: Vector3, engine_hp: float, body_hp: float) -> void:
+	if not _network_replica:
+		return
+	_replica_target_transform = snapshot_transform
+	_replica_linear_velocity = lin_vel
+	_replica_angular_velocity = ang_vel
+	if not _has_replica_snapshot:
+		_has_replica_snapshot = true
+		global_transform = snapshot_transform
+	if damage != null:
+		damage.sync_health(engine_hp, body_hp)
+
+
+func _process_network_replica(delta: float) -> void:
+	if _driver != null and not is_instance_valid(_driver):
+		_driver = null
+	if not _has_replica_snapshot:
+		return
+	if global_position.distance_to(_replica_target_transform.origin) > REPLICA_SNAP_DISTANCE:
+		global_transform = _replica_target_transform
+	else:
+		var weight := 1.0 - exp(-REPLICA_LERP_RATE * delta)
+		var basis := global_transform.basis.orthonormalized().slerp(_replica_target_transform.basis.orthonormalized(), weight)
+		global_transform = Transform3D(basis.orthonormalized(), global_position.lerp(_replica_target_transform.origin, weight))
+	# The chase camera and HUD read linear_velocity for speed/recentre.
+	linear_velocity = _replica_linear_velocity
+	angular_velocity = _replica_angular_velocity
 
 
 func get_driver() -> Node3D:
@@ -182,7 +321,7 @@ func is_autopilot_active() -> bool:
 ## stops it in place when already upright on its wheels). Only the driver can
 ## use it, bound to the reset_vehicle action.
 func reset_upright() -> void:
-	if _driver == null:
+	if _driver == null or _network_replica:
 		return
 	_steer_value = 0.0
 	_pending_impacts.clear()
@@ -206,9 +345,18 @@ func reset_upright() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _driver != null and event.is_action_pressed("reset_vehicle"):
-		reset_upright()
-		get_viewport().set_input_as_handled()
+	if _driver == null or not event.is_action_pressed("reset_vehicle"):
+		return
+	if _driver is PlayerController and (_driver as PlayerController).is_remote_proxy():
+		# A remote proxy's driver resets through its own input request.
+		return
+	if _network_replica:
+		if NetworkSession.is_client():
+			NetworkSession.vehicles.request_reset(self)
+			get_viewport().set_input_as_handled()
+		return
+	reset_upright()
+	get_viewport().set_input_as_handled()
 
 
 # --- Public telemetry (HUD, debug overlay, tests) -----------------------------
@@ -326,6 +474,9 @@ func apply_collision_damage(impact_speed: float, frontal_ratio: float) -> Dictio
 # --- Physics -------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	if _network_replica:
+		_process_network_replica(delta)
+		return
 	_impact_cooldown = maxf(_impact_cooldown - delta, 0.0)
 	_process_pending_impacts()
 
@@ -333,6 +484,11 @@ func _physics_process(delta: float) -> void:
 		_driver = null
 		if _chase_camera != null:
 			_chase_camera.set_active(false)
+
+	if _has_remote_input:
+		_remote_input_age += delta
+		if _remote_input_age > NetRules.DRIVE_INPUT_TTL:
+			clear_remote_drive_input()
 
 	if is_autopilot_active():
 		_drive_autopilot(delta)
@@ -389,6 +545,14 @@ func _process_pending_impacts() -> void:
 
 
 func _drive_from_input(delta: float) -> void:
+	var driver := _driver as PlayerController
+	if driver != null and driver.is_remote_proxy():
+		# Host: a remote proxy driver's 30 Hz input packets, zero on timeout.
+		if _has_remote_input:
+			_drive(_remote_throttle, _remote_steer, _remote_handbrake, delta)
+		else:
+			_drive(0.0, 0.0, false, delta)
+		return
 	var throttle := Input.get_axis("move_back", "move_forward")
 	var steer := Input.get_axis("move_left", "move_right")
 	var handbrake := Input.is_action_pressed("handbrake")

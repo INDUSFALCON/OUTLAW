@@ -6,9 +6,11 @@ Runs the automated checks for Project Outlaw and returns a non-zero exit code on
 Groups:
   * Unit tests             headless GDScript suites (tests/test_runner.gd)
   * Integration smoke test headless run of the real main scene + player (tests/integration/smoke_flow.tscn)
+  * Network integration    four headless peers (host + 2 clients + a rejected joiner) run the real main scene
+                           over ENet (tools/run_network_test.ps1)
   * Visual capture         windowed screenshots + performance sample (opt-in with -WithVisualCapture)
 
-Each group is a separate Godot process so a crash in one cannot hide the other results.
+Each group runs in its own process(es) so a crash in one cannot hide the other results.
 
 .PARAMETER Godot
 Godot executable to use. Defaults to $env:GODOT_BIN, then the pinned local install, then `godot` on PATH.
@@ -18,6 +20,9 @@ Do not run the headless unit tests.
 
 .PARAMETER SkipIntegration
 Do not run the headless integration smoke test.
+
+.PARAMETER SkipNetwork
+Do not run the four-peer headless network integration test.
 
 .PARAMETER WithVisualCapture
 Also run the windowed visual capture. Needs a desktop session; it briefly opens a game window and writes to artifacts/screenshots/.
@@ -33,6 +38,7 @@ param(
     [string]$Godot = $env:GODOT_BIN,
     [switch]$SkipUnit,
     [switch]$SkipIntegration,
+    [switch]$SkipNetwork,
     [switch]$WithVisualCapture
 )
 
@@ -69,6 +75,12 @@ if (-not $SkipIntegration) {
         Args = @('--headless', '--fixed-fps', '60', '--path', $repoRoot, 'res://tests/integration/smoke_flow.tscn')
     }
 }
+if (-not $SkipNetwork) {
+    $steps += @{
+        Name = 'Network integration test (4 peers, headless)'
+        Script = (Join-Path $PSScriptRoot 'run_network_test.ps1')
+    }
+}
 if ($WithVisualCapture) {
     $steps += @{
         Name = 'Visual capture + performance sample (windowed)'
@@ -85,9 +97,15 @@ $results = @()
 foreach ($step in $steps) {
     Write-Host ''
     Write-Host ("=== {0} ===" -f $step.Name)
-    $godotArgs = $step.Args
-    & $godotExe @godotArgs
-    $results += [pscustomobject]@{ Step = $step.Name; ExitCode = $LASTEXITCODE }
+    if ($step.ContainsKey('Script')) {
+        & $step.Script -Godot $godotExe
+        $stepExit = $LASTEXITCODE
+    } else {
+        $godotArgs = $step.Args
+        & $godotExe @godotArgs
+        $stepExit = $LASTEXITCODE
+    }
+    $results += [pscustomobject]@{ Step = $step.Name; ExitCode = $stepExit }
 }
 
 $failed = 0

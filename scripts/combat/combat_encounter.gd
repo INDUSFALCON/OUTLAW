@@ -25,6 +25,8 @@ var _player: PlayerController = null
 var _active: bool = false
 var _cleared: bool = false
 var _alive_count: int = 0
+## Client-side replica: no local activation logic, state comes from the host.
+var _network_replica: bool = false
 
 
 func _ready() -> void:
@@ -43,19 +45,51 @@ func _ready() -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if _cleared:
+	if _network_replica or _cleared or _active:
 		return
-	if _player == null or not is_instance_valid(_player):
-		_player = get_tree().get_first_node_in_group("player") as PlayerController
-	if _player == null:
-		return
-	if not _active:
-		if _player.is_dead() or _player.is_driving():
-			return
-		var dx := _player.global_position.x - yard_center.x
-		var dz := _player.global_position.z - yard_center.z
+	# Co-op: any living, on-foot player inside the radius wakes the encounter.
+	for node: Node in get_tree().get_nodes_in_group("player"):
+		var candidate := node as PlayerController
+		if candidate == null or candidate.is_dead() or candidate.is_driving():
+			continue
+		var dx := candidate.global_position.x - yard_center.x
+		var dz := candidate.global_position.z - yard_center.z
 		if Vector2(dx, dz).length() <= activation_radius:
-			_activate(_player.global_position)
+			_player = candidate
+			_activate(candidate.global_position)
+			return
+
+
+# --- Network replica (co-op client) --------------------------------------------
+
+## Client: stops local activation logic and mirrors the host's lifecycle.
+func set_network_replica(enabled: bool) -> void:
+	_network_replica = enabled
+	if enabled:
+		_player = null
+		set_physics_process(false)
+	else:
+		set_physics_process(true)
+
+
+func is_network_replica() -> bool:
+	return _network_replica
+
+
+## Client: applies the host's encounter status (dormant / active / cleared)
+## and alive count, emitting the same lifecycle signals on transitions.
+func apply_network_state(active: bool, cleared: bool, alive_count: int) -> void:
+	if not _network_replica:
+		return
+	var was_active := is_active()
+	var was_cleared := _cleared
+	_cleared = cleared
+	_active = active and not cleared
+	_alive_count = maxi(alive_count, 0)
+	if _cleared and not was_cleared:
+		combat_cleared.emit()
+	elif _active and not was_active:
+		combat_started.emit()
 
 
 func _activate(intrusion_position: Vector3) -> void:

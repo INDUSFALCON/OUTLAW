@@ -1,11 +1,14 @@
 # Asset Licenses and Provenance
 
 Register of every asset that ships with, or is embedded into, a Project Outlaw build. The project uses **only original,
-project-owned assets** at v0.3.0 (since v0.1.0). No third-party art, audio, fonts, models or textures have been
+project-owned assets** at v0.4.0 (since v0.1.0). No third-party art, audio, fonts, models or textures have been
 imported, and nothing from existing games or franchises (including GTA, Watch Dogs or any other commercial series) is
 used. San Cordova is an original fictional setting, the "Vantage S4" sedan is an original fictional vehicle name and
 design, and the Vanguard P9, Rangeback 12 and Cougar AR weapons are original fictional names invented for this
-project; the yard guards are generic placeholder figures built from engine primitives.
+project; the yard guards are generic placeholder figures built from engine primitives. **v0.4.0 (three-player LAN
+co-op) added no art, audio, model, texture or font assets and no new library or dependency:** it is GDScript-only
+networking on Godot's built-in high-level multiplayer/ENet support, and remote players/vehicles/guards reuse the
+existing project scenes and primitives listed below.
 
 > **Platform direction (2026-12-29): native PC (Windows x86_64) only.** The Windows Desktop build is the only supported
 > output. Web export files and the Node.js web server helper are legacy from the browser-first v0.1.0 milestone and are
@@ -28,9 +31,9 @@ in this file.
 | Vehicle tuning data ("Vantage S4") | `data/vehicles/sedan.tres` (`VehicleData` resource) | Hand-tuned numeric resource | Original, authored for this project (v0.2.0) | Project-owned. Handling, wheel/suspension, grip and durability values created and tuned for this prototype |
 | Weapon tuning data ("Vanguard P9", "Rangeback 12", "Cougar AR") | `data/weapons/pistol.tres`, `shotgun.tres`, `carbine.tres` (`WeaponData` resources) | Hand-tuned numeric resources | Original, authored for this project (v0.3.0) | Project-owned. Damage, pellets, range/falloff, spread, fire rate, automatic flag, magazine/reserve, reload time and recoil values created and tuned for this prototype. Fictional names only; no real firearm branding, model or likeness |
 | Combat effects and crosshair | `scripts/combat/combat_fx.gd` (`ImmediateMesh` tracer lines drawn at runtime), `scripts/ui/crosshair.gd` (vector-drawn ticks, dot, hit marker, reload ring) | Procedural geometry generated in GDScript | Original, authored for this project (v0.3.0) | Project-owned. No textures, sprites, particle assets or audio; colours come from script constants |
-| UI layout and styling | `scenes/ui/*.tscn`, `scenes/application/main.tscn` (`hud.tscn` extended in v0.2.0 with the vehicle panel and enter prompt, and in v0.3.0 with the weapon panel, health panel, encounter line, combat controls and `Crosshair` control) | Engine `Control` nodes, `StyleBoxFlat` sub-resources, colour/size overrides | Original, authored for this project | Project-owned. No custom theme file or font files |
-| Scripts and tests | `scripts/**/*.gd`, `tests/**/*.gd`, `tests/**/*.tscn` | GDScript / text scenes | Original, authored for this project | Project-owned |
-| Tooling | `tools/run_tests.ps1`, `tools/export_builds.ps1`, `tools/serve_web.mjs` (legacy web helper) | PowerShell / Node.js scripts | Original, authored for this project | Project-owned |
+| UI layout and styling | `scenes/ui/*.tscn`, `scenes/application/main.tscn` (`hud.tscn` extended in v0.2.0 with the vehicle panel and enter prompt, in v0.3.0 with the weapon panel, health panel, encounter line, combat controls and `Crosshair` control, and in v0.4.0 with the `CoopLabel` line; `main_menu.tscn` gained the `CoopPanel` with callsign/address/port fields, host/join buttons and status line in v0.4.0) | Engine `Control` nodes, `StyleBoxFlat` sub-resources, colour/size overrides | Original, authored for this project | Project-owned. No custom theme file or font files; placeholder text only (fictional callsign/address defaults) |
+| Scripts and tests | `scripts/**/*.gd` (including `scripts/multiplayer/` since v0.4.0), `tests/**/*.gd`, `tests/**/*.tscn` | GDScript / text scenes | Original, authored for this project | Project-owned. The v0.4.0 networking scripts call Godot's built-in multiplayer API (`ENetMultiplayerPeer`) only; no third-party networking library or service |
+| Tooling | `tools/run_tests.ps1`, `tools/run_network_test.ps1` (v0.4.0: 4-peer LAN co-op network test orchestrator), `tools/export_builds.ps1`, `tools/serve_web.mjs` (legacy web helper) | PowerShell / Node.js scripts | Original, authored for this project | Project-owned |
 | Documentation | `README.md`, `docs/*.md` | Markdown text | Original, authored for this project | Project-owned |
 
 ## 2. Engine-provided content (not project assets)
@@ -39,7 +42,8 @@ These are supplied by Godot 4.8-stable and are not stored in the repository, but
 
 | Component | Where it appears | License / terms | Action required |
 | --- | --- | --- | --- |
-| Godot Engine runtime and export templates | Embedded in `exports/windows/ProjectOutlaw.exe` (supported build). Legacy web builds (`exports/browser/`, retired) also contain the web runtime: `index.wasm`, `index.js`, `index.html` shell, audio worklets | Godot Engine is MIT-licensed. Export templates also bundle third-party components under their own licenses (see the Godot license page and the `COPYRIGHT.txt` / license information shipped with the engine) | Before distributing builds publicly, add the Godot Engine and third-party license notices to a credits/license screen or an accompanying file as required by the engine's license documentation. No credits screen exists yet at v0.3.0 |
+| Godot Engine runtime and export templates | Embedded in `exports/windows/ProjectOutlaw.exe` (supported build). Legacy web builds (`exports/browser/`, retired) also contain the web runtime: `index.wasm`, `index.js`, `index.html` shell, audio worklets | Godot Engine is MIT-licensed. Export templates also bundle third-party components under their own licenses (see the Godot license page and the `COPYRIGHT.txt` / license information shipped with the engine) | Before distributing builds publicly, add the Godot Engine and third-party license notices to a credits/license screen or an accompanying file as required by the engine's license documentation. No credits screen exists yet at v0.4.0 |
+| ENet networking (ENet library, exposed through Godot's `ENetMultiplayerPeer` / high-level multiplayer API) | Built into the Godot runtime embedded in every export; used by Project Outlaw's LAN co-op session (v0.4.0) over UDP port 27015 by default | Shipped and compiled as part of Godot 4.8-stable; covered by Godot's engine license notices (ENet is MIT-licensed and listed among Godot's bundled third-party components) | No separate file, binary or dependency is added to this repository. Nothing beyond the engine notices above (the same credits/license screen requirement applies) |
 | Default theme font and theme icons | Embedded inside the engine binary / export templates; used by all `Label`, `Button`, `PanelContainer` and other `Control` nodes | Part of the Godot engine's bundled content, covered by the engine's license notices | No font files are added to this repository. If the project later vendors a custom font, register it here with its license (for example SIL OFL 1.1) |
 | Default environment sky shader / `ProceduralSkyMaterial` | Referenced by `WorldEnvironment` in `test_range.tscn` | Part of the Godot engine (MIT) | None beyond engine notices |
 
@@ -53,7 +57,9 @@ These are supplied by Godot 4.8-stable and are not stored in the repository, but
 | Git | 2.55.0.windows.5 | Version control | GPL-2.0, free |
 | Windows PowerShell | 5.1+ | Helper scripts | Ships with Windows |
 
-No paid services, paid plugins, asset-store purchases or AI-generated media are used in this repository.
+No paid services, paid plugins, asset-store purchases or AI-generated media are used in this repository. The v0.4.0
+co-op prototype uses no external service of any kind - sessions run directly between peers over LAN (ENet/UDP built
+into Godot).
 
 ## 4. Rules for adding new assets
 
@@ -78,4 +84,9 @@ No paid services, paid plugins, asset-store purchases or AI-generated media are 
 Zero. The repository and the supported Windows build (as well as the legacy v0.1.0 web build) contain no third-party
 art, audio, font, model, texture, or code files beyond the Godot engine's own runtime content listed in section 2.
 v0.3.0 added no audio, weapon/character models, textures, fonts or animations: all combat visuals are engine
-primitives, procedural tracers and `Control` drawing.
+primitives, procedural tracers and `Control` drawing. v0.4.0 added **no new assets at all** - only GDScript scripts,
+test scenes, PowerShell tooling and documentation. Remote players, vehicles and guards are instances of the existing
+original scenes (`scenes/player/player.tscn`, `scenes/vehicles/sedan.tscn`, `scenes/ai/enemy.tscn`); the co-op menu
+panel and HUD line are built from the same engine `Control` nodes and `StyleBoxFlat` styling as the rest of the UI,
+with the engine's bundled default font. Nothing in v0.4.0 requires a new license entry, attribution or asset
+download, and no new dependency was added (ENet is part of the pinned Godot 4.8-stable runtime).

@@ -20,8 +20,8 @@ exists today; follow them for new work.
 | Kind | Convention | Examples |
 | --- | --- | --- |
 | GDScript / scene files | `snake_case` | `player_controller.gd`, `test_range.tscn`, `ground_grid.gdshader` |
-| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud`, `WeaponData`, `WeaponState`, `PlayerCombat`, `EnemyController`, `EnemyStateMachine`, `CombatEncounter` |
-| Autoload singletons | `PascalCase` global name, script has no `class_name` | `GameManager`, `EventBus` |
+| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud`, `WeaponData`, `WeaponState`, `PlayerCombat`, `EnemyController`, `EnemyStateMachine`, `CombatEncounter`, `NetRules`, `PlayerSync`, `VehicleSync`, `CombatSync` |
+| Autoload singletons | `PascalCase` global name, script has no `class_name` | `GameManager`, `EventBus`, `NetworkSession` |
 | Scene tree nodes | `PascalCase`, descriptive | `WorldRoot`, `CameraPivot`, `PlayButton` |
 | Functions, variables, signals | `snake_case`; signals name a past event or a request | `state_changed`, `play_pressed`, `_build_environment` |
 | Constants and enum values | `UPPER_SNAKE_CASE` | `WALK_SPEED`, `GameManager.State.PLAYING` |
@@ -30,7 +30,7 @@ exists today; follow them for new work.
 
 One script has one main responsibility. Put pure logic in its own `RefCounted` class when it can be tested without the
 scene tree (see `player_state_machine.gd`, `enemy_state_machine.gd`, `vehicle_damage.gd`, `vehicle_exit.gd`,
-`traffic_path_follower.gd`, `weapon_state.gd`, `health_pool.gd`, `weapon_ballistics.gd`). Vehicle and weapon tuning
+`traffic_path_follower.gd`, `weapon_state.gd`, `health_pool.gd`, `weapon_ballistics.gd`, `net_rules.gd`). Vehicle and weapon tuning
 belongs in data resources (`VehicleData` in `data/vehicles/*.tres`, `WeaponData` in `data/weapons/*.tres`), not in
 script constants, so new vehicles and weapons are data plus a scene or loadout entry. Scene-bound behaviour (input,
 physics, raycasts, signals) stays in the controller/component scripts that own it (`PlayerController`, `PlayerCombat`,
@@ -56,9 +56,13 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
   comments truthful when code changes.
 - Prefer explicit state and small functions over deep inheritance. No `class_name` on scripts that nothing references.
 - Strings shown in the UI use plain ASCII punctuation (`-`, `...`) to stay identical in every font and console. The
-  v0.3.0 combat HUD strings are the current exception: encounter lines use the middle dot `·` and the respawn/empty
-  notices use an em dash `—` (these render in the bundled font and are asserted as-is by tests and docs). Prefer ASCII
-  for new strings and quote existing HUD strings exactly when documenting or testing them.
+  current exceptions all render in the bundled font and are asserted as-is by tests and docs: since v0.3.0 the combat
+  HUD encounter lines use the middle dot `·` and the respawn/empty notices use an em dash `—`; since v0.4.0 the co-op
+  HUD line and debug `NETWORK` block use `·`, the menu co-op statuses and reject reasons use `—` (for example
+  `INVALID PORT — use 1024-65535.`, `HOSTING on port 27015 — waiting for up to 2 players...`,
+  `JOIN FAILED — Session is full (3 players max).`, `Protocol mismatch — host is running a different build.`), and the
+  menu footer uses `·` separators. Prefer ASCII for new strings; when editing these strings, update the source, tests
+  and docs together and quote them with the exact Unicode punctuation. Source files are UTF-8.
 - Keep functions short enough to read in one screen; extract helpers when a callback grows past roughly 40 lines.
 
 ## 4. Scenes and nodes
@@ -85,16 +89,60 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 
 ## 5. Autoloads and events
 
-- Only two autoloads exist: `GameManager` (application state, platform facts, pointer-capture policy) and `EventBus`.
+- Three autoloads exist: `GameManager` (application state, platform facts, pointer-capture policy), `EventBus`, and
+  since v0.4.0 `NetworkSession` (LAN co-op session lifecycle, roster and the `Players` / `Vehicles` / `Combat` sync
+  children). `NetworkSession` stays `OFFLINE` and inert in solo play; gameplay scripts only call it through its
+  read-only `is_online()` / `is_host()` / `is_client()` checks and accessors. Do not add a fourth autoload when a
+  child node or plain `RefCounted` helper will do.
 - `EventBus` carries only events that genuinely cross system boundaries (`player_spawned`, `player_removed`,
   `game_paused`, and since v0.3.0 `gunshot_fired(shooter, origin, end, hit, loudness)`). `gunshot_fired` is emitted by
-  both `PlayerCombat` and `EnemyController`; guards listen for it to hear shots within range (GDD/TDD section 8.3,
-  shared events instead of each NPC scanning the world) and `CombatFx` listens for it to draw tracers. Local
-  communication uses direct parent/child signals (for example `EnemyController.died` / `assistance_requested` to
-  `CombatEncounter`, which relays only what needs to cross guards). Adding a signal to `EventBus` requires a one-line
-  `##` comment explaining who emits it and why a direct signal is not enough.
+  both `PlayerCombat` and `EnemyController` (and re-emitted on clients by `CombatSync` from host FX RPCs); guards listen
+  for it to hear shots within range (GDD/TDD section 8.3, shared events instead of each NPC scanning the world) and
+  `CombatFx` listens for it to draw tracers. Local communication uses direct parent/child signals (for example
+  `EnemyController.died` / `assistance_requested` to `CombatEncounter`, which relays only what needs to cross guards).
+  Networking state does **not** go through `EventBus`; it uses RPCs on the sync nodes. Adding a signal to `EventBus`
+  requires a one-line `##` comment explaining who emits it and why a direct signal is not enough.
 
-## 6. Platform rules (native PC)
+## 6. Multiplayer rules (LAN co-op prototype)
+
+- **Transport:** only Godot's built-in high-level multiplayer API with `ENetMultiplayerPeer` (`NetworkSession`). No
+  addon, relay, matchmaking service or new dependency. LAN only, up to `NetRules.MAX_PLAYERS` (3) players, same build
+  and `NetRules.PROTOCOL_VERSION` on every peer.
+- **Session ownership:** `NetworkSession` is the only script that touches `multiplayer.multiplayer_peer` and the
+  session/roster signals. The menu stays a passive view (`host_pressed` / `join_pressed`) and `Main` calls
+  `NetworkSession`; gameplay scripts never poll `multiplayer` directly.
+- **Sync nodes:** `PlayerSync`, `VehicleSync` and `CombatSync` are created as fixed-name children (`Players`,
+  `Vehicles`, `Combat`) in `NetworkSession._ready()` before any world exists, so every peer resolves the same RPC
+  paths. They inherit `PROCESS_MODE_ALWAYS` from the autoload and must tolerate a detached world (`_world == null`)
+  because the session outlives a loaded world.
+- **Authority:** the host is authoritative for guard AI, hit resolution, encounter lifecycle and all vehicle physics;
+  each peer is authoritative for its own player's locomotion, ammo/fire-rate and health pool. Do not describe or
+  assume client-authoritative state as host-validated unless host validation is actually implemented.
+- **Solo path unchanged:** guard every co-op branch with `NetworkSession.is_online()` / `is_host()` / `is_client()`;
+  with `mode == OFFLINE` gameplay must behave exactly as before, and the solo smoke test must keep passing.
+- **RPC declarations:** `@rpc(mode, "call_remote", channel)` with explicit mode and channel. Host-to-client RPCs use
+  `"authority"`; client-to-host requests use `"any_peer"` and MUST start with `if not NetworkSession.is_host(): return`,
+  then validate `multiplayer.get_remote_sender_id()` against `NetworkSession.roster`, proxy ownership and driver
+  state, and reject non-finite vectors and out-of-range values. RPC methods are private (`_name`) with a public
+  wrapper on the sending side (`submit_player_shot`, `request_enter`, ...). Use reliable for requests and state
+  changes, `unreliable_ordered` for high-frequency snapshots and inputs.
+- **Validation lives in `NetRules`:** caps, ranges, pellet clamping, flags, spawn points, cadences and
+  `PROTOCOL_VERSION` are constants/pure functions in `NetRules`, covered by unit tests. Bump `PROTOCOL_VERSION`
+  whenever the RPC layout or payload semantics change.
+- **Replication model:** snapshots are small fixed payloads applied by replica functions
+  (`PlayerController.apply_remote_state`, `VehicleController.apply_network_snapshot`,
+  `EnemyController.apply_network_state`, `CombatEncounter.apply_network_state`). Replicated health goes through
+  `HealthPool.sync_health` / `VehicleDamage.sync_health`, which clamp, emit `health_changed` only on a real change,
+  fire one-shot disabled/wrecked signals on transitions, and never emit `damaged`/`healed`/`died`. Proxies and
+  replicas run no local AI, input, gunfire or vehicle physics. Slow-changing state must be re-broadcast periodically
+  (`STATE_HEARTBEAT_INTERVAL`) so a late joiner converges without a dedicated snapshot handshake.
+- **Physics layers:** local player layer 2, mask 25; remote proxies layer 2, mask 0 (seen by guard vision/hits, never
+  collide); vehicles `COLLISION_MASK_VEHICLE = 17` (world + vehicle); the traffic obstacle ray keeps mask 19. Do not
+  re-add proxies to the vehicle mask without re-testing client car enter/drive/exit.
+- **Debug output:** no `print()` instrumentation in game scripts; the network test coordinates through flag files.
+  Architecture and the RPC table live in [ARCHITECTURE.md](ARCHITECTURE.md) section 7; update it when adding an RPC.
+
+## 7. Platform rules (native PC)
 
 - **Target:** 64-bit Windows desktop (`Windows Desktop` preset, Compatibility renderer). Do not spend effort on web,
   mobile or console compatibility unless the developer changes the platform direction again.
@@ -114,7 +162,7 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 - Any change to input, loading, rendering or audio must be re-checked with the automated checks and, when visual, the
   windowed capture on native Windows (see [TESTING.md](TESTING.md)).
 
-## 7. Performance rules
+## 8. Performance rules
 
 - Target 60 FPS at 1080p within the frame budgets in GDD/TDD section 13.2 (16.67 ms per frame).
 - No node lookups, scene-tree searches or avoidable allocations in per-frame paths. `DebugOverlay` intentionally samples
@@ -127,7 +175,7 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 - When a change plausibly affects frame time, draw calls or memory, run the visual capture and update
   [PERFORMANCE.md](PERFORMANCE.md) with measured numbers and the machine they came from.
 
-## 8. Error handling and logging
+## 9. Error handling and logging
 
 - Validate anything external or deserialized; fail with a clear message instead of continuing in an invalid state.
 - Use `push_error()` for unexpected runtime failures (see `Main._fail_loading()`) and surface recoverable problems in
@@ -135,12 +183,13 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 - Do not use `assert()` for runtime validation of user input or resources; keep assertions for invariants in tests.
 - `print()` is reserved for test/tool output and deliberate telemetry; remove debug prints before finishing a task.
 
-## 9. Testing rules
+## 10. Testing rules
 
 - Pure logic (state machines, rules, data transforms) belongs in `RefCounted` classes covered by unit tests in
   `tests/unit/`. Register new suites in `tests/test_runner.gd`. Current pure pieces: `PlayerStateMachine`,
-  `EnemyStateMachine`, `VehicleDamage`, `TrafficPathFollower`, `VehicleExit`, `WeaponState`, `HealthPool` and
-  `WeaponBallistics`; `WeaponData` and `VehicleData` are plain data resources.
+  `EnemyStateMachine`, `VehicleDamage`, `TrafficPathFollower`, `VehicleExit`, `WeaponState`, `HealthPool`,
+  `WeaponBallistics` and `NetRules`; `WeaponData` and `VehicleData` are plain data resources. Replica health setters
+  (`HealthPool.sync_health`, `VehicleDamage.sync_health`) are unit tested in `tests/unit/test_session_rules.gd`.
 - Vehicle, weapon and enemy behaviour is unit-tested through its pure pieces and integration-tested through the real
   scene (`VehicleController`, `PlayerController`, `PlayerCombat`, `EnemyController`, `CombatEncounter`, `Hud`). Avoid
   asserting exact tuned speeds or damage numbers in unit tests where the rule itself is the subject; integration checks
@@ -151,14 +200,25 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
   and camera rays rather than calling combat internals directly where the flow is what is being proven.
 - Use `_wait_until()` (simulation frames) for physics-dependent conditions and `_wait_until_real()` (wall clock) for
   anything involving worker threads. For one-shot input actions under `--fixed-fps 60`, hold the action for two physics
-  ticks (see `_press_physics_action()` in `smoke_flow.gd` and [ARCHITECTURE.md](ARCHITECTURE.md) section 12); one tick
+  ticks (see `_press_physics_action()` in `smoke_flow.gd` and [ARCHITECTURE.md](ARCHITECTURE.md) section 13); one tick
   is not enough for `is_action_just_pressed()`.
+- **Co-op tests:** `tests/network/net_peer.gd` runs one headless peer against the real `main.tscn`; the four roles
+  (`host`, `reject`, `bravo`, `charlie`) are launched by `tools/run_network_test.ps1`. Peers run in real time (never
+  `--fixed-fps`), coordinate through atomic flag files in `--flagdir` (not stdout, which is block-buffered when
+  redirected), write an `abort` flag on any failure for fail-fast, arm an 85 s watchdog and print a final
+  `RESULT role=... checks=N failures=M` line. Extend the role coroutines when replication, RPCs or co-op UI change,
+  and run the script standalone plus through `tools/run_tests.ps1`. New host-side validation logic belongs in
+  `NetRules` with unit tests.
+- **Freed references and lambdas:** a freed object reference is not equal to `null` in GDScript; assert cleanup with
+  `not is_instance_valid(ref)` or the accessor that returns `null` (`get_proxy(peer_id) == null`). Lambdas capture
+  local scalars by value; put counters mutated by a signal lambda in a `Dictionary` or array.
 - Tests must exercise the real scene or script; do not duplicate logic in the test.
 - Report only checks that were actually run and observed. State clearly what was not verified.
 - Add `tests/visual/capture_screens.gd` steps for new screens or visual states, and extend its `_fail()` checks when a
-  new shot depends on a game state (for example the encounter reading `CLEARED`).
+  new shot depends on a game state (for example the encounter reading `CLEARED`). The capture currently covers solo
+  screens only.
 
-## 10. Git and change hygiene
+## 11. Git and change hygiene
 
 - Commit small, focused changes with imperative messages, for example:
   `Add test range blockout geometry`, `Fix single-threaded inline loading path`.

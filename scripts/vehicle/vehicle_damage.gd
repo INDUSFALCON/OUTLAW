@@ -68,6 +68,26 @@ func apply_impact(impact_speed: float, frontal_ratio: float) -> Dictionary:
 	return result
 
 
+## Replica-side setter: overwrites both pools from replicated values (clamped
+## to their maxima) without applying damage. Emits `health_changed` only on a
+## real change and fires the one-shot engine/wrecked signals on the transition
+## into a disabled state, matching the signals [method apply_impact] produces.
+func sync_health(new_engine_health: float, new_body_health: float) -> void:
+	var engine_value := clampf(new_engine_health, 0.0, maxf(data.engine_health_max, 0.0))
+	var body_value := clampf(new_body_health, 0.0, maxf(data.body_health_max, 0.0))
+	if is_equal_approx(engine_value, engine_health) and is_equal_approx(body_value, body_health):
+		return
+	engine_health = engine_value
+	body_health = body_value
+	health_changed.emit(engine_health, body_health)
+	if _previous_engine_health > 0.0 and engine_health <= 0.0:
+		engine_disabled.emit()
+	if _previous_body_health > 0.0 and body_health <= 0.0:
+		wrecked.emit()
+	_previous_engine_health = engine_health
+	_previous_body_health = body_health
+
+
 ## Restores both health pools to full and re-arms the one-shot signals.
 func repair() -> void:
 	engine_health = maxf(data.engine_health_max, 0.0)

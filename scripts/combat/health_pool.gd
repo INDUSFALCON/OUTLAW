@@ -52,6 +52,19 @@ func heal(amount: float) -> float:
 	return applied
 
 
+## Replica-side setter: overwrites health from a replicated value (clamped to
+## 0..max_health) without emitting damage/heal/died events. Emits only
+## `health_changed` and only when the value actually differs. The dead flag
+## follows zero health, so a replicated death disables further local damage.
+func sync_health(value: float) -> void:
+	var clamped := clampf(value, 0.0, max_health)
+	if is_equal_approx(clamped, health):
+		return
+	health = clamped
+	_dead = max_health <= 0.0 or health <= 0.0
+	health_changed.emit(health, max_health)
+
+
 ## Restores full health and re-arms the one-shot death signal.
 func reset() -> void:
 	health = max_health

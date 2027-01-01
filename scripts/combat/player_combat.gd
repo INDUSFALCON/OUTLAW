@@ -44,6 +44,10 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_player = get_parent() as PlayerController
+	if _player != null and _player.is_remote_proxy():
+		# Remote proxies never aim or fire from this peer's input.
+		set_physics_process(false)
+		return
 	_rng.seed = DEFAULT_RNG_SEED
 	for path: String in WEAPON_PATHS:
 		var data := load(path) as WeaponData
@@ -52,6 +56,8 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _player == null or _player.is_remote_proxy():
+		return
 	_attack_pulse = maxf(_attack_pulse - delta, 0.0)
 	_hit_marker = maxf(_hit_marker - delta, 0.0)
 	for state: WeaponState in _states:
@@ -123,9 +129,15 @@ func _try_fire(weapon: WeaponState) -> void:
 	var first_target: Object = null
 	var tracer_end := origin + forward * data.max_range
 	var tracer_hit := false
+	var pellet_directions := PackedVector3Array()
+	# Co-op: a client predicts tracers/hit markers locally but the host resolves
+	# the authoritative damage from the submitted pellet directions. The host
+	# and solo play resolve hits directly.
+	var prediction_only := NetworkSession.is_client()
 
 	for pellet: int in pellets:
 		var dir := WeaponBallistics.spread_direction(forward, spread, _rng)
+		pellet_directions.append(dir)
 		var end := origin + dir * data.max_range
 		var query := PhysicsRayQueryParameters3D.create(origin, end, HIT_MASK, [_player.get_rid()])
 		var result := space.intersect_ray(query)
@@ -135,7 +147,9 @@ func _try_fire(weapon: WeaponState) -> void:
 			if collider != null and collider.has_method("receive_hit"):
 				var damage := WeaponBallistics.compute_damage(data, origin.distance_to(end))
 				var normal: Vector3 = result.get("normal", Vector3.UP)
-				var applied: bool = bool(collider.call("receive_hit", damage, end, normal, _player.global_position))
+				var applied := true
+				if not prediction_only:
+					applied = bool(collider.call("receive_hit", damage, end, normal, _player.global_position))
 				if applied:
 					any_hit = true
 					total_damage += damage
@@ -154,6 +168,10 @@ func _try_fire(weapon: WeaponState) -> void:
 	_apply_recoil(data)
 	shot_fired.emit(data.weapon_id)
 	EventBus.gunshot_fired.emit(_player, muzzle, tracer_end, tracer_hit, GUNSHOT_LOUDNESS)
+	if NetworkSession.is_client():
+		NetworkSession.combat.submit_player_shot(data.weapon_id, origin, pellet_directions)
+	elif NetworkSession.is_host():
+		NetworkSession.combat.broadcast_player_shot_fx(1, muzzle, tracer_end, tracer_hit)
 
 
 func _get_muzzle_position(forward: Vector3) -> Vector3:

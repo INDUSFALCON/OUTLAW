@@ -70,6 +70,11 @@ var _engagement_enabled: bool = true
 var _dead: bool = false
 var _shots_fired: int = 0
 var _rng := RandomNumberGenerator.new()
+# --- Network replica (co-op client) -------------------------------------------
+var _network_replica: bool = false
+var _replica_target_position: Vector3 = Vector3.ZERO
+var _replica_target_yaw: float = 0.0
+var _replica_has_target: bool = false
 
 
 func _ready() -> void:
@@ -93,8 +98,8 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
-	if _player == null or not is_instance_valid(_player):
-		_player = get_tree().get_first_node_in_group("player") as PlayerController
+	if _player != null and not is_instance_valid(_player):
+		_player = null
 	if _engagement_enabled:
 		_update_perception()
 	else:
@@ -109,23 +114,42 @@ func _physics_process(delta: float) -> void:
 func _update_perception() -> void:
 	_sees_player = false
 	_distance_to_player = INF
-	if _player == null or _player.is_dead() or _player.is_driving():
+	# Co-op: every living, on-foot player in the group is a candidate; the
+	# nearest one inside the cone with clear line of sight becomes the target.
+	var best: PlayerController = null
+	var best_distance := INF
+	for node: Node in get_tree().get_nodes_in_group("player"):
+		var candidate := node as PlayerController
+		if candidate == null or candidate.is_dead() or candidate.is_driving():
+			continue
+		var distance := global_position.distance_to(candidate.global_position)
+		if distance > vision_range or distance >= best_distance:
+			continue
+		if not _has_line_of_sight(candidate):
+			continue
+		best = candidate
+		best_distance = distance
+	if best == null:
 		return
-	_distance_to_player = global_position.distance_to(_player.global_position)
-	if _distance_to_player > vision_range:
-		return
+	_player = best
+	_sees_player = true
+	_distance_to_player = best_distance
+	_machine.notify_seen(best.global_position)
+
+
+## Vision cone check plus the world-only line-of-sight ray to [param candidate].
+func _has_line_of_sight(candidate: PlayerController) -> bool:
 	var eye := global_position + Vector3(0.0, 1.55, 0.0)
-	var target := _player.global_position + Vector3(0.0, 1.0, 0.0)
+	var target := candidate.global_position + Vector3(0.0, 1.0, 0.0)
 	var flat := Vector3(target.x - eye.x, 0.0, target.z - eye.z)
-	if flat.length_squared() > 0.0001 and _distance_to_player > close_awareness_radius:
+	var distance := global_position.distance_to(candidate.global_position)
+	if flat.length_squared() > 0.0001 and distance > close_awareness_radius:
 		var forward := Basis(Vector3.UP, _facing_yaw) * Vector3.FORWARD
 		if forward.dot(flat.normalized()) < cos(deg_to_rad(vision_half_angle_deg)):
-			return
+			return false
 	var query := PhysicsRayQueryParameters3D.create(eye, target, VISION_MASK, [get_rid()])
 	var result := get_world_3d().direct_space_state.intersect_ray(query)
-	if result.is_empty():
-		_sees_player = true
-		_machine.notify_seen(_player.global_position)
+	return result.is_empty()
 
 
 func _is_arrived(state: EnemyStateMachine.State) -> bool:
@@ -255,9 +279,10 @@ func _shoot_player() -> void:
 		struck = true
 		end = result["position"]
 		var collider: Object = result["collider"]
-		if collider == _player:
-			hit_player = true
-			_player.apply_damage(fire_damage, global_position)
+		if collider is PlayerController:
+			var victim := collider as PlayerController
+			victim.apply_damage(fire_damage, global_position)
+			hit_player = victim == _player
 	_shots_fired += 1
 	shot_fired.emit(muzzle, end, hit_player)
 	EventBus.gunshot_fired.emit(self, muzzle, end, struck, GUNSHOT_LOUDNESS)
@@ -283,6 +308,70 @@ func _flat_to(target: Vector3) -> Vector3:
 
 func _flat_distance_to(target: Vector3) -> float:
 	return _flat_to(target).length()
+
+
+# --- Network replica (co-op client) --------------------------------------------
+
+## Replica tick: glide toward the latest host snapshot; the vision cone and
+## facing follow the replicated yaw so the pose matches the host.
+func _process(delta: float) -> void:
+	if not _network_replica or not _replica_has_target:
+		return
+	var weight := 1.0 - exp(-16.0 * delta)
+	if global_position.distance_to(_replica_target_position) > 6.0:
+		global_position = _replica_target_position
+	else:
+		global_position = global_position.lerp(_replica_target_position, weight)
+	if not _dead:
+		_facing_yaw = lerp_angle(_facing_yaw, _replica_target_yaw, weight)
+		_visual.rotation.y = _facing_yaw
+		_visual.position.y = 0.0
+
+
+## Turns this guard into an inert copy of the host's guard: hearing is
+## disconnected, physics is off and [method apply_network_state] drives it.
+func set_network_replica(enabled: bool) -> void:
+	_network_replica = enabled
+	if enabled:
+		if EventBus.gunshot_fired.is_connected(_on_gunshot_fired):
+			EventBus.gunshot_fired.disconnect(_on_gunshot_fired)
+		_replica_has_target = false
+		set_physics_process(false)
+	else:
+		set_physics_process(true)
+
+
+func is_network_replica() -> bool:
+	return _network_replica
+
+
+## Client: applies one 10 Hz host snapshot. Position/facing are interpolated in
+## [method _process]; a replicated death snaps to the regular dead pose.
+func apply_network_state(pos: Vector3, facing_yaw: float, health: float, dead: bool) -> void:
+	if not _network_replica or not pos.is_finite() or not is_finite(facing_yaw):
+		return
+	if _health != null:
+		_health.sync_health(health)
+	_replica_target_position = pos
+	_replica_target_yaw = facing_yaw
+	if not _replica_has_target:
+		_replica_has_target = true
+		global_position = pos
+		_facing_yaw = facing_yaw
+		if not dead:
+			_visual.rotation.y = facing_yaw
+	if dead:
+		if not _dead:
+			_dead = true
+			velocity = Vector3.ZERO
+			_collision_shape.set_deferred("disabled", true)
+		_facing_yaw = facing_yaw
+		_apply_dead_pose(facing_yaw)
+
+
+func _apply_dead_pose(yaw: float) -> void:
+	_visual.rotation = Vector3(0.0, yaw, PI * 0.5)
+	_visual.position.y = 0.2
 
 
 # --- Damage and public interface ------------------------------------------------
@@ -331,8 +420,7 @@ func _die() -> void:
 	_dead = true
 	velocity = Vector3.ZERO
 	_collision_shape.set_deferred("disabled", true)
-	_visual.rotation = Vector3(0.0, _facing_yaw, PI * 0.5)
-	_visual.position.y = 0.2
+	_apply_dead_pose(_facing_yaw)
 	died.emit(self)
 
 
@@ -382,3 +470,7 @@ func get_home_position() -> Vector3:
 
 func get_last_known_position() -> Vector3:
 	return _machine.last_known_position
+
+
+func get_facing_yaw() -> float:
+	return _facing_yaw
