@@ -48,7 +48,7 @@ Main scene: `res://scenes/application/main.tscn`.
 | Architecture | `x86_64` | Standard 64-bit Windows desktop target |
 | `binary_format/embed_pck` | `true` | PCK is embedded in the executable (one ~100 MB file) |
 | `texture_format/s3tc_bptc` | `true` | Matches project import settings |
-| `application/*` | Product name, version `0.4.0` (FileVersion `0.4.0.0`), description `Project Outlaw - native PC co-op open-world prototype` | Shown in file properties / Windows |
+| `application/*` | Product name, version `0.5.0` (FileVersion `0.5.0.0`), description `Project Outlaw - native PC co-op open-world prototype` | Shown in file properties / Windows |
 | `debug/export_console_wrapper` | `1` | Console wrapper allowed for debugging output |
 | Code signing | disabled | Not configured; local prototype builds only |
 
@@ -148,16 +148,18 @@ Run `exports\windows\ProjectOutlaw.exe` directly (double-click or from a shell).
 window and has the PCK embedded. It is built with code signing disabled, so Windows SmartScreen may warn about an
 unknown publisher on other machines. The build targets 64-bit Windows and the Compatibility (OpenGL 3.3 class) renderer.
 
-Build size (release, v0.4.0): `ProjectOutlaw.exe` is **104,693,312 bytes (~99.8 MiB)**, PCK embedded, with Windows file
-properties FileVersion 0.4.0.0 / ProductVersion 0.4.0 and description
-`Project Outlaw - native PC co-op open-world prototype`. The export log lists 10 scenes, 32 scripts (27 single-player
-scripts plus the 5 multiplayer scripts in `scripts/multiplayer/`), 1 shader, 4 data resources
-(`data/vehicles/sedan.tres` plus `data/weapons/pistol.tres`, `shotgun.tres` and `carbine.tres`) and 1 icon (plus Godot's
-remap/index entries); tests, docs, artifacts and tools are excluded. That is 50,920 bytes (~50 KiB) larger than v0.3.0
-(104,642,392 bytes, 10 scenes, 27 scripts, 1 shader, 4 data resources, 1 icon); the increase is the five new
-multiplayer scripts plus the extended scenes/scripts as text resources, while the engine runtime still dominates the
-embedded PCK. For comparison, the v0.2.0 release build was 104,577,864 bytes (9 scenes, 17 scripts, 1 shader, 1 vehicle
-data resource, 1 icon) and the v0.1.0 release build was 104,520,424 bytes (8 scenes, 10 scripts, 1 shader, 1 icon).
+Build size (release, v0.5.0): `ProjectOutlaw.exe` is **104,727,480 bytes (~99.9 MiB)**, PCK embedded, with Windows file
+properties FileVersion 0.5.0.0 / ProductVersion 0.5.0 and description
+`Project Outlaw - native PC co-op open-world prototype`. The export log lists 11 scenes (the new
+`scenes/ai/police_officer.tscn`), 35 scripts (29 game scripts plus 6 multiplayer scripts in `scripts/multiplayer/`,
+including the new `wanted_sync.gd`), 1 shader, 4 data resources (`data/vehicles/sedan.tres` plus
+`data/weapons/pistol.tres`, `shotgun.tres` and `carbine.tres`) and 1 icon (plus Godot's remap/index entries); tests,
+docs, artifacts and tools are excluded. That is 34,168 bytes (~33 KiB) larger than v0.4.0 (104,693,312 bytes, 10
+scenes, 32 scripts = 27 + 5 multiplayer, 1 shader, 4 data resources, 1 icon); the increase is the new police scene,
+the three new Heat scripts (`wanted_state.gd`, `wanted_director.gd`, `wanted_sync.gd`) and the extended scripts,
+while the engine runtime still dominates the embedded PCK. For comparison, v0.3.0 was 104,642,392 bytes (10 scenes,
+27 scripts, 1 shader, 4 data resources, 1 icon), v0.2.0 was 104,577,864 bytes (9 scenes, 17 scripts, 1 shader, 1
+vehicle data resource, 1 icon) and v0.1.0 was 104,520,424 bytes (8 scenes, 10 scripts, 1 shader, 1 icon).
 
 The build is unsigned. Co-op networking uses Godot's built-in ENet transport (UDP, default port `27015`) inside the same
 executable - there is no separate server binary, installer or runtime dependency. On Windows, allow the exe (or UDP
@@ -174,20 +176,26 @@ historical record.
 
 History: v0.1.0 was built and verified while the project was still browser-first; the platform direction changed to
 native PC only on 2026-12-29. v0.2.0 (2026-12-30) added the vehicle prototype, v0.3.0 (2026-12-31) added the combat
-prototype and v0.4.0 (2027-01-01) adds the three-player LAN co-op networking prototype on the same native-only Windows
-build. The table separates what was verified for v0.4.0, what was verified for earlier versions (historical), and what
-has not been run. Milestone 05 scope note: the referenced `PROJECT_OUTLAW_GDD_TDD_v1.md` and
-`PROJECT_OUTLAW_MASTER_PROMPT_v1.md` are not in the repository and the M05 direction question was not answered, so
-v0.4.0 verifies a designed **LAN co-op networking prototype** whose limits are listed in
-[ARCHITECTURE.md](ARCHITECTURE.md) section 7.7.
+prototype, v0.4.0 (2027-01-01) added the three-player LAN co-op networking prototype and v0.5.0 (2027-01-02) adds the
+wanted level / police response prototype ("Heat") and its co-op replication on the same native-only Windows build.
+The table separates what was verified for v0.5.0, what was verified for earlier versions (historical), and what has
+not been run. Milestone 05/06 scope note: the referenced `PROJECT_OUTLAW_GDD_TDD_v1.md` and
+`PROJECT_OUTLAW_MASTER_PROMPT_v1.md` are not in the repository and no M05/M06 direction answer was received, so
+v0.5.0 verifies a designed **wanted-level / police-response prototype** whose limits are listed in
+[ARCHITECTURE.md](ARCHITECTURE.md) sections 6.8, 7.7 and 7.8.
 
 | Check | When | Result |
 | --- | --- | --- |
-| `tools/run_tests.ps1` (headless: unit + integration smoke + 4-peer network test) | v0.4.0, 2027-01-01 | Pass, exit 0: **123** unit tests (0 failed, 10 suites), **311** integration checks (0 failed), **4-peer network test 339 checks (0 failures)** (host 104, reject 31, bravo 126, charlie 78), all four peers exit 0, no timeouts |
-| `tools/run_tests.ps1 -SkipUnit -SkipIntegration -SkipNetwork -WithVisualCapture` (capture only) | v0.4.0, 2027-01-01 | Pass, exit 0: 13 capture PNGs + `perf_native.json` (**1112 fps**, 146 draw calls, 6,694 primitives, 354 nodes, 81.4 MB static / 55.6 MB video memory, 3.214 ms process, 0.678 ms physics; solo sample taken while driving). Only `01_main_menu.png` (co-op panel/footer) and `03_gameplay_spawn.png` (HUD) were visually inspected; the other 11 images were regenerated but not individually reviewed |
-| `tools/export_builds.ps1 -Clean` default target (`windows`, release) | v0.4.0, 2027-01-01 | Pass, exit 0: `exports/windows/ProjectOutlaw.exe` rebuilt, **104,693,312 bytes** (~99.8 MiB), FileVersion 0.4.0.0 / ProductVersion 0.4.0; PCK lists 10 scenes, 32 scripts (27 + 5 multiplayer), 1 shader, 4 data resources, 1 icon |
-| Windows release executable — headless boot | v0.4.0, 2027-01-01 | `exports/windows/ProjectOutlaw.exe --headless --quit` exited 0 within 20 s. **Only the headless boot was checked**: windowed launch, menu, gameplay, combat and co-op inside the exported exe were not exercised (the co-op network test runs the source project). No performance numbers were recorded from the exe |
-| Engine exit warning | v0.4.0, 2027-01-01 (observed in test logs) | `WARNING: 1 ObjectDB instance was leaked at exit` appears in the headless smoke, windowed capture and the host/bravo/charlie network peer logs (the reject peer that never loads a world has none); documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 13, exit codes stay 0 |
+| `tools/run_tests.ps1 -WithVisualCapture` (unit + integration smoke + 4-peer network test + capture) | v0.5.0, 2027-01-02 | Pass for all four layers (`artifacts/full_test_run.log`): **134** unit tests (0 failed, 11 suites), **357** integration checks (0 failed), **4-peer network test 403 checks (0 failures)** (host 130, reject 31, bravo 150, charlie 92), all four peers exit 0, no timeouts; capture wrote 14 PNGs + `perf_native.json`. BRAVO's menu status after the host quit was `Host ended the session.` |
+| `tools/run_network_test.ps1` alone (three consecutive runs on the final code, before the full run above) | v0.5.0, 2027-01-02 | Each run: **403 checks, 0 failures**, all four peers exit 0, no timeouts; BRAVO's log read `Host ended the session.` after the 0.25 s close flush (`CLOSE_FLUSH_SECONDS`) |
+| `tools/run_tests.ps1` (unit + integration smoke + 4-peer network test, no capture, run directly without a logging pipeline) | v0.5.0, 2027-01-02 (final exit-code check) | Pass, **exit code 0** (`artifacts/exit_code_check.log`): **134** unit tests / 0 failed, **357** integration checks / 0 failed, **403** network checks / 0 failures (host 130, reject 31, bravo 150, charlie 92), all peers exit 0; BRAVO's menu status `Host ended the session.` |
+| `tools/export_builds.ps1 -Clean` default target (`windows`, release) | v0.5.0, 2027-01-02 | Pass, exit 0 (`artifacts/export_v050.log`): `exports/windows/ProjectOutlaw.exe` rebuilt, **104,727,480 bytes** (~99.9 MiB), FileVersion 0.5.0.0 / ProductVersion 0.5.0; PCK lists 11 scenes, 35 scripts (29 game + 6 multiplayer), 1 shader, 4 data resources, 1 icon |
+| Windows release executable — headless boot | v0.5.0, 2027-01-02 | `exports/windows/ProjectOutlaw.exe --headless --quit` exited 0 (~1.1 s wall clock, stdout engine banner, empty stderr). **Only the headless boot was checked**: windowed launch, menu, gameplay, Heat and co-op inside the exported exe were not exercised (the tests run the source project). No performance numbers were recorded from the exe |
+| Engine exit warning | v0.5.0, 2027-01-02 (observed in test logs) | `WARNING: 1 ObjectDB instance was leaked at exit` appears in the headless smoke, windowed capture and the host/bravo/charlie network peer logs (the reject peer that never loads a world has none); documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 13, exit codes stay 0 |
+| `tools/run_tests.ps1` (headless: unit + integration smoke + 4-peer network test) | v0.4.0, 2027-01-01 (historical) | Pass, exit 0: 123 unit tests (0 failed, 10 suites), 311 integration checks (0 failed), 4-peer network test 339 checks (0 failures) (host 104, reject 31, bravo 126, charlie 78), all four peers exit 0, no timeouts |
+| Capture only (`-WithVisualCapture` capture group) | v0.4.0, 2027-01-01 (historical) | Pass, exit 0: 13 capture PNGs + `perf_native.json` (1112 fps, 146 draw calls, 6,694 primitives, 354 nodes, 81.4 MB static / 55.6 MB video memory, 3.214 ms process, 0.678 ms physics; solo sample taken while driving). Only `01_main_menu.png` and `03_gameplay_spawn.png` were visually inspected; the other 11 images were regenerated but not individually reviewed |
+| `tools/export_builds.ps1 -Clean` default target (`windows`, release) | v0.4.0, 2027-01-01 (historical) | Pass, exit 0: `exports/windows/ProjectOutlaw.exe` rebuilt, 104,693,312 bytes (~99.8 MiB), FileVersion 0.4.0.0 / ProductVersion 0.4.0; PCK lists 10 scenes, 32 scripts (27 + 5 multiplayer), 1 shader, 4 data resources, 1 icon |
+| Windows release executable — headless boot | v0.4.0, 2027-01-01 (historical) | `exports/windows/ProjectOutlaw.exe --headless --quit` exited 0 within 20 s. Only the headless boot was checked |
 | `tools/run_tests.ps1 -WithVisualCapture` | v0.3.0, 2026-12-31 (historical) | Pass, exit 0: 114 unit tests (0 failed, 9 suites), 311 integration checks (0 failed), 13 capture PNGs + `perf_native.json` (707-1208 fps across four runs while driving) |
 | `tools/export_builds.ps1` default target (`windows`, release) | v0.3.0, 2026-12-31 (historical) | Pass, exit 0: `exports/windows/ProjectOutlaw.exe` rebuilt, 104,642,392 bytes (~99.8 MiB), FileVersion 0.3.0.0 / ProductVersion 0.3.0; PCK lists 10 scenes, 27 scripts, 1 shader, 4 data resources, 1 icon |
 | Windows release executable — launch | v0.3.0, 2026-12-31 (historical) | Launched `exports/windows/ProjectOutlaw.exe`; window title "Project Outlaw", responding; process closed. Only the launch was checked; gameplay inside the exported exe was not exercised |
@@ -197,7 +205,7 @@ v0.4.0 verifies a designed **LAN co-op networking prototype** whose limits are l
 | `tools/run_tests.ps1` (unit + integration) | v0.1.0, re-run 2026-12-29 (historical) | Pass: 12 unit tests, 48 integration checks |
 | `tools/export_builds.ps1` default target (`windows`, release) | v0.1.0, after the direction change 2026-12-29 (historical) | Pass: `exports/windows/ProjectOutlaw.exe` rebuilt, 104,520,424 bytes (~99.7 MiB), exit 0 |
 | Windows release executable launched and played | v0.1.0, relaunched after rebuild 2026-12-29 (historical) | Menu rendered; Enter loaded the Test Range with HUD and player; rebuilt exe launched with window title "Project Outlaw"; process closed |
-| `tools/export_builds.ps1 -Mode debug -Target windows` | v0.1.0 (historical) | Pass: `exports/debug/windows/ProjectOutlaw.exe` + console wrapper (~94.1 MiB); not launched; deleted afterwards (not rebuilt for v0.2.0, v0.3.0 or v0.4.0) |
+| `tools/export_builds.ps1 -Mode debug -Target windows` | v0.1.0 (historical) | Pass: `exports/debug/windows/ProjectOutlaw.exe` + console wrapper (~94.1 MiB); not launched; deleted afterwards (not rebuilt for v0.2.0, v0.3.0, v0.4.0 or v0.5.0) |
 | Release exports for both presets (`-Target all`) and debug Web export | v0.1.0, before the direction change (historical) | Pass: Web ~30.9 MB (release) / ~31.1 MB (debug, deleted), Windows ~99.7 MiB. The v0.2.0 vehicle code, v0.3.0 combat code and v0.4.0 co-op code have not been exported or tested for web |
 | Web build played in a Chromium-based browser | v0.1.0, before the direction change (historical) | Worked for menu, loading, gameplay, keyboard movement, overlay, pause/resume; pointer lock and mouse-look were never verified in a top-level browser and are no longer pursued |
 
@@ -218,5 +226,7 @@ v0.4.0 verifies a designed **LAN co-op networking prototype** whose limits are l
 | Menu shows `INVALID PORT — use 1024-65535.` or `INVALID ADDRESS — enter a host name or IP address.` | The port field is not an integer in range, or the address field is blank/invalid/over 64 characters | Fix the field; validation happens before any connection is attempted |
 | LAN players cannot join the host, but `127.0.0.1` works on the host PC | Firewall prompt declined, different subnet/VLAN, or router AP isolation | Allow the app / UDP 27015 on private networks; keep PCs on the same LAN; co-op is LAN only (no relay or NAT traversal) |
 | `tools/run_network_test.ps1` fails with peer timeouts or a peer exiting non-zero | UDP ports `Port` and `Port + 1` (default 27015/27016) in use, another Godot instance running, or a stale firewall prompt | Free the ports or pass another `-Port`; inspect `artifacts/network_test/logs/<role>.{out,err}.log`; the object-leak stderr warning by itself is harmless |
+| Wanted level vanishes right after respawning | By design: being **BUSTED** (standing next to a living officer for 1 s) or dying while wanted clears the wanted level and withdraws the police. A host-local BUSTED shows the `BUSTED` banner on the host only | Not a bug; see [ARCHITECTURE.md](ARCHITECTURE.md) section 6.8/7.8 |
+| Co-op client shows `Disconnected from host.` instead of `Host ended the session.` | The host process died/was closed abruptly, or the reliable close notice did not arrive within the 0.25 s flush (`CLOSE_FLUSH_SECONDS`) | Normal quit-to-menu flushes the notice for 0.25 s and reports `Host ended the session.`; an abrupt kill cannot be flushed (ENet disconnect timeout). The network test accepts either message |
 | *(Legacy)* Web page stays on a black canvas | Served from `file://`, wrong `.wasm` MIME type, or mixed content | Legacy target; if it must be revived, serve over HTTP(S) with `application/wasm` and `tools/serve_web.mjs` |
 | *(Legacy)* Web pointer lock rejected | Embedded webview or non-gesture request | Legacy target; not maintained |

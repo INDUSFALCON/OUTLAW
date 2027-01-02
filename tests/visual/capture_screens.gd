@@ -128,10 +128,13 @@ func _run() -> void:
 			_fail("could not exit the wrecked car before the combat capture")
 		await _run_combat_capture(player, hud, encounter)
 
+	# --- Heat: robbery, wanted HUD and police response -----------------------
+	await _run_wanted_capture(player, hud)
+
 	# --- Back to menu --------------------------------------------------------
 	_main.call("_return_to_main_menu")
 	await _wait_seconds(0.5)
-	await _snapshot("13_main_menu_after_session.png")
+	await _snapshot("14_main_menu_after_session.png")
 	print("CAPTURE done shots=%d" % _shots.size())
 
 
@@ -175,6 +178,38 @@ func _run_combat_capture(player: PlayerController, hud: Hud, encounter: CombatEn
 		await _snapshot("12_combat_cleared.png")
 	else:
 		_fail("encounter did not read CLEARED after the staged defeat (%s)" % hud.get_encounter_text())
+
+
+## Milestone 06 capture: stand at the Quick Cash kiosk, rob it and show the
+## wanted HUD with the police response live in the world.
+func _run_wanted_capture(player: PlayerController, hud: Hud) -> void:
+	var director := get_tree().get_first_node_in_group("wanted_director") as WantedDirector
+	if director == null:
+		_fail("wanted director missing in the test range")
+		return
+	player.global_position = Vector3(6.5, 0.15, 16.0)
+	player.velocity = Vector3.ZERO
+	player.look_at_point(Vector3(6.5, 1.35, 14.25))
+	await _wait_seconds(0.6)
+	hud.refresh()
+	if not hud.is_rob_prompt_visible():
+		_fail("rob prompt did not appear at the Quick Cash kiosk")
+		return
+	await _tap_action("rob")
+	var deadline: int = Time.get_ticks_msec() + 4000
+	while Time.get_ticks_msec() < deadline:
+		hud.refresh()
+		if director.is_wanted() and director.get_officer_count() == 4 and hud.is_wanted_label_visible():
+			break
+		await get_tree().process_frame
+	if not (director.is_wanted() and director.get_officer_count() == 4 and hud.is_wanted_label_visible()):
+		_fail("kiosk robbery did not start the wanted response (heat %.0f, officers %d)" % [director.get_heat(), director.get_officer_count()])
+		return
+	await _wait_seconds(0.35)
+	player.look_at_point(Vector3(6.5, 1.35, 14.25))
+	await _wait_seconds(0.1)
+	hud.refresh()
+	await _snapshot("13_wanted_response.png")
 
 
 func _collect_perf() -> void:

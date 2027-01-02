@@ -3,9 +3,10 @@ extends Node
 ## prototype (Godot high-level multiplayer over ENet; no new dependency).
 ##
 ## One peer hosts (peer id 1, slot 0) and up to two clients join. The host
-## owns the roster, the guard AI, vehicle physics and combat resolution; the
-## three child sync nodes ([PlayerSync], [VehicleSync], [CombatSync]) carry the
-## gameplay RPCs under fixed paths so every peer addresses the same nodes.
+## owns the roster, the guard AI, vehicle physics, combat resolution and the
+## wanted level; the child sync nodes ([PlayerSync], [VehicleSync],
+## [CombatSync], [WantedSync]) carry the gameplay RPCs under fixed paths so
+## every peer addresses the same nodes.
 ##
 ## Flow:
 ##   host:  host_game() -> Main loads the world -> attach_world() -> client
@@ -30,6 +31,11 @@ const JOIN_TIMEOUT_SEC := 6.0
 ## Rejected peers are disconnected after this delay so the reliable rejection
 ## message has time to reach them first.
 const REJECT_DISCONNECT_DELAY := 0.25
+## Seconds the host keeps its transport open after queueing the deliberate
+## [_host_closed] RPCs, so ENet flushes the reliable notice before the socket
+## closes. A frame count is too short at high frame rates (headless runs can
+## exceed 1000 fps), which let the transport disconnect race the RPC.
+const CLOSE_FLUSH_SECONDS := 0.25
 
 var mode: Mode = Mode.OFFLINE
 ## peer_id (int) -> {"slot": int, "name": String}
@@ -40,6 +46,7 @@ var local_slot: int = -1
 var players: PlayerSync
 var vehicles: VehicleSync
 var combat: CombatSync
+var wanted: WantedSync
 
 var _pending_name: String = ""
 var _pending_address: String = ""
@@ -61,6 +68,9 @@ func _ready() -> void:
 	combat = CombatSync.new()
 	combat.name = "Combat"
 	add_child(combat)
+	wanted = WantedSync.new()
+	wanted.name = "Wanted"
+	add_child(wanted)
 
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -138,6 +148,7 @@ func attach_world(world: Node3D) -> void:
 	players.setup_world(world)
 	vehicles.setup_world(world)
 	combat.setup_world(world)
+	wanted.setup_world(world)
 	if mode == Mode.HOST:
 		_host_world_ready = true
 		var connected := multiplayer.get_peers()
@@ -153,6 +164,7 @@ func detach_world() -> void:
 	players.detach_world()
 	vehicles.detach_world()
 	combat.detach_world()
+	wanted.detach_world()
 	_host_world_ready = false
 
 
@@ -162,12 +174,19 @@ func end_session() -> void:
 	if mode == Mode.OFFLINE and not is_joining():
 		return
 	var was_host := mode == Mode.HOST
+	var notified_peers := false
 	detach_world()
 	if was_host and multiplayer.multiplayer_peer != null:
 		for peer_id: int in roster.keys():
 			if peer_id != 1 and multiplayer.get_peers().has(peer_id):
 				_host_closed.rpc_id(peer_id, "Host ended the session.")
-	_close_peer()
+				notified_peers = true
+	if notified_peers:
+		# Closing ENet in the same call can drop the reliable RPCs before they
+		# are flushed; keep the transport alive a couple of frames first.
+		_close_peer_after_flush(multiplayer.multiplayer_peer)
+	else:
+		_close_peer()
 	mode = Mode.OFFLINE
 	roster.clear()
 	local_slot = -1
@@ -176,6 +195,7 @@ func end_session() -> void:
 	players.reset()
 	vehicles.reset()
 	combat.reset()
+	wanted.reset()
 	roster_changed.emit()
 	session_ended.emit("")
 
@@ -386,6 +406,7 @@ func _on_roster_changed() -> void:
 	players.on_roster_updated()
 	vehicles.on_roster_updated()
 	combat.on_roster_updated()
+	wanted.on_roster_updated()
 
 
 func _broadcast_roster() -> void:
@@ -421,12 +442,28 @@ func _drop_to_offline() -> void:
 	players.detach_world()
 	vehicles.detach_world()
 	combat.detach_world()
+	wanted.detach_world()
 	roster.clear()
 	local_slot = -1
 	world_key = ""
 	_join_elapsed = 0.0
 	_pending_kicks.clear()
 	roster_changed.emit()
+
+
+## Lets queued reliable packets (the host's shutdown notice) leave through ENet
+## before closing the transport: pumps the multiplayer API once and keeps the
+## peer open for [constant CLOSE_FLUSH_SECONDS] of real time. Bails out if the
+## session already moved on to another peer.
+func _close_peer_after_flush(peer: MultiplayerPeer) -> void:
+	if is_instance_valid(peer) and multiplayer.multiplayer_peer == peer:
+		multiplayer.poll()
+	var deadline := Time.get_ticks_msec() + int(CLOSE_FLUSH_SECONDS * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		if not is_instance_valid(peer) or multiplayer.multiplayer_peer != peer:
+			return
+	_close_peer()
 
 
 func _close_peer() -> void:

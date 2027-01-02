@@ -36,6 +36,9 @@ const GRAVITY := 22.0
 
 @export var guard_id: StringName = &"guard"
 @export var display_name: String = "Yard Guard"
+## Police officers join the "police" group instead of "enemies" and are
+## dispatched by [WantedDirector] with the blue police scene materials.
+@export var is_police: bool = false
 @export var max_health: float = 60.0
 @export var move_speed: float = 1.8
 @export var chase_speed: float = 3.2
@@ -69,6 +72,7 @@ var _fire_cooldown: float = 0.0
 var _engagement_enabled: bool = true
 var _dead: bool = false
 var _shots_fired: int = 0
+var _killed_by_player: bool = false
 var _rng := RandomNumberGenerator.new()
 # --- Network replica (co-op client) -------------------------------------------
 var _network_replica: bool = false
@@ -78,7 +82,10 @@ var _replica_has_target: bool = false
 
 
 func _ready() -> void:
-	add_to_group("enemies")
+	if is_police:
+		add_to_group("police")
+	else:
+		add_to_group("enemies")
 	_health = HealthPool.new(max_health)
 	_home_position = global_position
 	_rng.seed = rng_seed
@@ -377,12 +384,16 @@ func _apply_dead_pose(yaw: float) -> void:
 # --- Damage and public interface ------------------------------------------------
 
 ## Bullet hit entry point used by [PlayerCombat]. Returns true if damage landed.
-func receive_hit(damage: float, _hit_position: Vector3, _hit_normal: Vector3, source_position: Vector3 = Vector3.ZERO) -> bool:
+## [param from_player] marks player-caused damage so [WantedDirector] can tell
+## whether a kill counts toward the wanted level.
+func receive_hit(damage: float, _hit_position: Vector3, _hit_normal: Vector3, source_position: Vector3 = Vector3.ZERO, from_player: bool = false) -> bool:
 	if _dead or damage <= 0.0 or _health == null:
 		return false
 	var applied := _health.apply_damage(damage)
 	if applied <= 0.0:
 		return false
+	if from_player:
+		_killed_by_player = true
 	_machine.take_damage(source_position)
 	damaged.emit(applied, _health.get_health())
 	if _health.is_dead():
@@ -391,8 +402,17 @@ func receive_hit(damage: float, _hit_position: Vector3, _hit_normal: Vector3, so
 
 
 ## Direct damage helper (tests, staged captures, future explosions).
-func apply_damage(amount: float, source_position: Vector3 = Vector3.ZERO) -> bool:
-	return receive_hit(amount, global_position + Vector3(0.0, 1.0, 0.0), Vector3.UP, source_position)
+func apply_damage(amount: float, source_position: Vector3 = Vector3.ZERO, from_player: bool = false) -> bool:
+	return receive_hit(amount, global_position + Vector3(0.0, 1.0, 0.0), Vector3.UP, source_position, from_player)
+
+
+## True when the killing (or any) damage came from a player weapon.
+func was_killed_by_player() -> bool:
+	return _killed_by_player
+
+
+func is_police_officer() -> bool:
+	return is_police
 
 
 ## Called by [CombatEncounter] when another guard asks for assistance.

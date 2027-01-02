@@ -96,6 +96,17 @@ func _refresh() -> void:
 		if fx != null:
 			lines.append("Tracers        %d active" % fx.get_active_tracer_count())
 
+		var heat := get_tree().get_first_node_in_group("wanted_director") as WantedDirector
+		if heat != null:
+			lines.append("")
+			lines.append("WANTED")
+			lines.append("Stars          %d / %d" % [heat.get_stars(), WantedState.MAX_STARS])
+			lines.append("Heat           %.0f / %.0f" % [heat.get_heat(), WantedState.MAX_HEAT])
+			lines.append("Officers       %d alive  /  %d target" % [
+				heat.get_alive_officer_count(), heat.get_officer_target(),
+			])
+			lines.append("Kiosk          %.1f, %.1f" % [heat.get_kiosk_position().x, heat.get_kiosk_position().z])
+
 		var vehicle := player.get_vehicle()
 		if vehicle != null:
 			lines.append("")

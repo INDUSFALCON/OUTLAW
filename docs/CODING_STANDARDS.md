@@ -20,7 +20,7 @@ exists today; follow them for new work.
 | Kind | Convention | Examples |
 | --- | --- | --- |
 | GDScript / scene files | `snake_case` | `player_controller.gd`, `test_range.tscn`, `ground_grid.gdshader` |
-| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud`, `WeaponData`, `WeaponState`, `PlayerCombat`, `EnemyController`, `EnemyStateMachine`, `CombatEncounter`, `NetRules`, `PlayerSync`, `VehicleSync`, `CombatSync` |
+| `class_name` types | `PascalCase`, only when referenced from other scripts | `PlayerController`, `PlayerStateMachine`, `VehicleController`, `VehicleData`, `VehicleDamage`, `Hud`, `WeaponData`, `WeaponState`, `PlayerCombat`, `EnemyController`, `EnemyStateMachine`, `CombatEncounter`, `NetRules`, `PlayerSync`, `VehicleSync`, `CombatSync`, `WantedState`, `WantedDirector`, `WantedSync` |
 | Autoload singletons | `PascalCase` global name, script has no `class_name` | `GameManager`, `EventBus`, `NetworkSession` |
 | Scene tree nodes | `PascalCase`, descriptive | `WorldRoot`, `CameraPivot`, `PlayButton` |
 | Functions, variables, signals | `snake_case`; signals name a past event or a request | `state_changed`, `play_pressed`, `_build_environment` |
@@ -30,7 +30,8 @@ exists today; follow them for new work.
 
 One script has one main responsibility. Put pure logic in its own `RefCounted` class when it can be tested without the
 scene tree (see `player_state_machine.gd`, `enemy_state_machine.gd`, `vehicle_damage.gd`, `vehicle_exit.gd`,
-`traffic_path_follower.gd`, `weapon_state.gd`, `health_pool.gd`, `weapon_ballistics.gd`, `net_rules.gd`). Vehicle and weapon tuning
+`traffic_path_follower.gd`, `weapon_state.gd`, `health_pool.gd`, `weapon_ballistics.gd`, `net_rules.gd`,
+`wanted_state.gd`). Vehicle and weapon tuning
 belongs in data resources (`VehicleData` in `data/vehicles/*.tres`, `WeaponData` in `data/weapons/*.tres`), not in
 script constants, so new vehicles and weapons are data plus a scene or loadout entry. Scene-bound behaviour (input,
 physics, raycasts, signals) stays in the controller/component scripts that own it (`PlayerController`, `PlayerCombat`,
@@ -61,8 +62,10 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
   HUD line and debug `NETWORK` block use `·`, the menu co-op statuses and reject reasons use `—` (for example
   `INVALID PORT — use 1024-65535.`, `HOSTING on port 27015 — waiting for up to 2 players...`,
   `JOIN FAILED — Session is full (3 players max).`, `Protocol mismatch — host is running a different build.`), and the
-  menu footer uses `·` separators. Prefer ASCII for new strings; when editing these strings, update the source, tests
-  and docs together and quote them with the exact Unicode punctuation. Source files are UTF-8.
+  menu footer uses `·` separators. Since v0.5.0 the wanted HUD is pure ASCII: `WANTED [##---] 2/5`, the rob prompt
+  `[F]  Rob Quick Cash` (two spaces after `[F]`) and the `BUSTED` banner. Prefer ASCII for new strings; when editing
+  these strings, update the source, tests and docs together and quote them with the exact Unicode punctuation. Source
+  files are UTF-8.
 - Keep functions short enough to read in one screen; extract helpers when a callback grows past roughly 40 lines.
 
 ## 4. Scenes and nodes
@@ -90,10 +93,10 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 ## 5. Autoloads and events
 
 - Three autoloads exist: `GameManager` (application state, platform facts, pointer-capture policy), `EventBus`, and
-  since v0.4.0 `NetworkSession` (LAN co-op session lifecycle, roster and the `Players` / `Vehicles` / `Combat` sync
-  children). `NetworkSession` stays `OFFLINE` and inert in solo play; gameplay scripts only call it through its
-  read-only `is_online()` / `is_host()` / `is_client()` checks and accessors. Do not add a fourth autoload when a
-  child node or plain `RefCounted` helper will do.
+  since v0.4.0 `NetworkSession` (LAN co-op session lifecycle, roster and the `Players` / `Vehicles` / `Combat` /
+  `Wanted` sync children, the last added in v0.5.0). `NetworkSession` stays `OFFLINE` and inert in solo play; gameplay
+  scripts only call it through its read-only `is_online()` / `is_host()` / `is_client()` checks and accessors. Do not
+  add a fourth autoload when a child node or plain `RefCounted` helper will do.
 - `EventBus` carries only events that genuinely cross system boundaries (`player_spawned`, `player_removed`,
   `game_paused`, and since v0.3.0 `gunshot_fired(shooter, origin, end, hit, loudness)`). `gunshot_fired` is emitted by
   both `PlayerCombat` and `EnemyController` (and re-emitted on clients by `CombatSync` from host FX RPCs); guards listen
@@ -111,13 +114,16 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 - **Session ownership:** `NetworkSession` is the only script that touches `multiplayer.multiplayer_peer` and the
   session/roster signals. The menu stays a passive view (`host_pressed` / `join_pressed`) and `Main` calls
   `NetworkSession`; gameplay scripts never poll `multiplayer` directly.
-- **Sync nodes:** `PlayerSync`, `VehicleSync` and `CombatSync` are created as fixed-name children (`Players`,
-  `Vehicles`, `Combat`) in `NetworkSession._ready()` before any world exists, so every peer resolves the same RPC
-  paths. They inherit `PROCESS_MODE_ALWAYS` from the autoload and must tolerate a detached world (`_world == null`)
-  because the session outlives a loaded world.
-- **Authority:** the host is authoritative for guard AI, hit resolution, encounter lifecycle and all vehicle physics;
-  each peer is authoritative for its own player's locomotion, ammo/fire-rate and health pool. Do not describe or
-  assume client-authoritative state as host-validated unless host validation is actually implemented.
+- **Sync nodes:** `PlayerSync`, `VehicleSync`, `CombatSync` and (since v0.5.0) `WantedSync` are created as fixed-name
+  children (`Players`, `Vehicles`, `Combat`, `Wanted`) in `NetworkSession._ready()` before any world exists, so every
+  peer resolves the same RPC paths. They inherit `PROCESS_MODE_ALWAYS` from the autoload and must tolerate a detached
+  world (`_world == null`) because the session outlives a loaded world.
+- **Authority:** the host is authoritative for guard AI, hit resolution, encounter lifecycle, all vehicle physics and
+  (since v0.5.0) the wanted level and police AI (heat, officer dispatch/pursuit, BUSTED and officer death); each peer
+  is authoritative for its own player's locomotion, ammo/fire-rate and health pool. Client kiosk robbery requests are
+  validated on the host against the sender's proxy position (`ROB_RANGE_TOLERANCE`), and a client's death report
+  (`_report_local_death`) clears the shared wanted level when the sender has a proxy. Do not describe or assume
+  client-authoritative state as host-validated unless host validation is actually implemented.
 - **Solo path unchanged:** guard every co-op branch with `NetworkSession.is_online()` / `is_host()` / `is_client()`;
   with `mode == OFFLINE` gameplay must behave exactly as before, and the solo smoke test must keep passing.
 - **RPC declarations:** `@rpc(mode, "call_remote", channel)` with explicit mode and channel. Host-to-client RPCs use
@@ -128,14 +134,23 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
   changes, `unreliable_ordered` for high-frequency snapshots and inputs.
 - **Validation lives in `NetRules`:** caps, ranges, pellet clamping, flags, spawn points, cadences and
   `PROTOCOL_VERSION` are constants/pure functions in `NetRules`, covered by unit tests. Bump `PROTOCOL_VERSION`
-  whenever the RPC layout or payload semantics change.
+  whenever the RPC layout or payload semantics change (it is **2** since v0.5.0, bumped from 1 for `WantedSync`).
+  Heat rules (crimes, star thresholds, grace/decay, officer target, clamping, replica flag) live in the pure
+  `WantedState` class and are unit tested in `tests/unit/test_wanted_state.gd`; keep gameplay tuning constants there
+  rather than inline in `WantedSync` or `WantedDirector`.
 - **Replication model:** snapshots are small fixed payloads applied by replica functions
   (`PlayerController.apply_remote_state`, `VehicleController.apply_network_snapshot`,
-  `EnemyController.apply_network_state`, `CombatEncounter.apply_network_state`). Replicated health goes through
+  `EnemyController.apply_network_state`, `CombatEncounter.apply_network_state`; for Heat,
+  `WantedDirector.apply_remote_heat` / the replication setters driven by `WantedSync` and
+  `EnemyController.apply_network_state` on inert `PoliceOfficerNet_<id>` replicas). Replicated health goes through
   `HealthPool.sync_health` / `VehicleDamage.sync_health`, which clamp, emit `health_changed` only on a real change,
   fire one-shot disabled/wrecked signals on transitions, and never emit `damaged`/`healed`/`died`. Proxies and
-  replicas run no local AI, input, gunfire or vehicle physics. Slow-changing state must be re-broadcast periodically
-  (`STATE_HEARTBEAT_INTERVAL`) so a late joiner converges without a dedicated snapshot handshake.
+  replicas run no local AI, input, gunfire or vehicle physics (a client `WantedDirector` is a replica: it ignores
+  local crimes/ticks and only displays what the host replicates). Slow-changing state must be re-broadcast
+  periodically (`STATE_HEARTBEAT_INTERVAL`; `WantedSync` adds a 0.5 s state heartbeat and a 10 Hz officer snapshot)
+  so a late joiner converges without a dedicated snapshot handshake. When a peer closes a transport right after
+  sending a reliable RPC, flush it first (see `NetworkSession._close_peer_after_flush`, the 0.25 s
+  `CLOSE_FLUSH_SECONDS` delay).
 - **Physics layers:** local player layer 2, mask 25; remote proxies layer 2, mask 0 (seen by guard vision/hits, never
   collide); vehicles `COLLISION_MASK_VEHICLE = 17` (world + vehicle); the traffic obstacle ray keeps mask 19. Do not
   re-add proxies to the vehicle mask without re-testing client car enter/drive/exit.
@@ -188,8 +203,9 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 - Pure logic (state machines, rules, data transforms) belongs in `RefCounted` classes covered by unit tests in
   `tests/unit/`. Register new suites in `tests/test_runner.gd`. Current pure pieces: `PlayerStateMachine`,
   `EnemyStateMachine`, `VehicleDamage`, `TrafficPathFollower`, `VehicleExit`, `WeaponState`, `HealthPool`,
-  `WeaponBallistics` and `NetRules`; `WeaponData` and `VehicleData` are plain data resources. Replica health setters
-  (`HealthPool.sync_health`, `VehicleDamage.sync_health`) are unit tested in `tests/unit/test_session_rules.gd`.
+  `WeaponBallistics`, `NetRules` and (since v0.5.0) `WantedState` (covered by `tests/unit/test_wanted_state.gd`);
+  `WeaponData` and `VehicleData` are plain data resources. Replica health setters (`HealthPool.sync_health`,
+  `VehicleDamage.sync_health`) are unit tested in `tests/unit/test_session_rules.gd`.
 - Vehicle, weapon and enemy behaviour is unit-tested through its pure pieces and integration-tested through the real
   scene (`VehicleController`, `PlayerController`, `PlayerCombat`, `EnemyController`, `CombatEncounter`, `Hud`). Avoid
   asserting exact tuned speeds or damage numbers in unit tests where the rule itself is the subject; integration checks
@@ -215,8 +231,9 @@ physics, raycasts, signals) stays in the controller/component scripts that own i
 - Tests must exercise the real scene or script; do not duplicate logic in the test.
 - Report only checks that were actually run and observed. State clearly what was not verified.
 - Add `tests/visual/capture_screens.gd` steps for new screens or visual states, and extend its `_fail()` checks when a
-  new shot depends on a game state (for example the encounter reading `CLEARED`). The capture currently covers solo
-  screens only.
+  new shot depends on a game state (for example the encounter reading `CLEARED`, or the kiosk rob prompt and
+  `WANTED [##---] 2/5` HUD for the v0.5.0 Heat shot). The capture currently covers solo screens only (the Heat step
+  runs solo after the combat step; the performance sample is still taken while driving, before Heat).
 
 ## 11. Git and change hygiene
 

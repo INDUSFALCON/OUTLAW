@@ -5,9 +5,12 @@ extends Node
 ##
 ##   host     ALPHA hosts a LAN session on --port (peer 1, slot 0)
 ##   bravo    BRAVO joins, moves, drives the parked car, fights, is damaged,
-##            dies, respawns and is disconnected when the host quits to menu
+##            dies, respawns, robs the Quick Cash kiosk (co-op wanted level),
+##            dies wanted (clear on death) and is disconnected when the host
+##            quits to menu
 ##   charlie  CHARLIE joins, observes BRAVO's movement / car / combat, cannot
-##            take the occupied car, then pauses and quits to menu
+##            take the occupied car, sees the shared Heat and police replicas,
+##            has an out-of-range robbery rejected, then pauses and quits to menu
 ##   reject   ECHO checks menu validation, a dead-port join and a full-session
 ##            rejection once the host roster is full
 ##
@@ -31,7 +34,9 @@ const CHARLIE_WATCH := Vector3(-4.0, 0.5, 16.2)
 ## 11 m from the yard centre: inside the 13 m activation radius, with a clear
 ## line of sight to Guard A (the spot the integration smoke test uses).
 const YARD_SPOT := Vector3(-23.0, 0.15, 14.0)
-const WATCHDOG_SEC := 85.0
+## In front of the Quick Cash kiosk counter: inside the 3.2 m rob prompt radius.
+const KIOSK_SPOT := Vector3(6.5, 0.15, 16.0)
+const WATCHDOG_SEC := 110.0
 
 const COOP_HOST_1 := "CO-OP  ·  HOST  ·  1/3  ·  ALPHA"
 const COOP_HOST_2 := "CO-OP  ·  HOST  ·  2/3  ·  ALPHA / BRAVO"
@@ -176,7 +181,7 @@ func _boot_checks() -> void:
 	_check(GameManager.state == GameManager.State.MAIN_MENU, "boots into MAIN_MENU")
 	_check(_menu.visible and not _loading.visible and not _hud.visible, "menu visible, loading screen and HUD hidden")
 	_check(_menu.get_coop_status_text() == MainMenu.DEFAULT_STATUS, "co-op status starts at the default hint")
-	_check(_version_label.text.begins_with("BUILD 0.4.0") and _version_label.text.contains("CO-OP NETWORKING PROTOTYPE"), "version label reads BUILD 0.4.0 co-op prototype (\"%s\")" % _version_label.text)
+	_check(_version_label.text.begins_with("BUILD 0.5.0") and _version_label.text.contains("HEAT & POLICE PROTOTYPE"), "version label reads BUILD 0.5.0 heat & police prototype (\"%s\")" % _version_label.text)
 	_check(_name_edit.text == "OUTLAW" and _address_edit.text == "127.0.0.1" and _port_edit.text == "27015", "co-op fields default to OUTLAW / 127.0.0.1 / 27015")
 	_check(_controls_enabled(), "co-op controls are enabled on the menu")
 	_check(NetworkSession.mode == NetworkSession.Mode.OFFLINE and not NetworkSession.is_online() and not NetworkSession.is_joining(), "NetworkSession is OFFLINE")
@@ -194,12 +199,14 @@ func _menu_after_session_checks(who: String, accepted_statuses: Array) -> void:
 	_check(NetworkSession.roster.is_empty() and NetworkSession.get_roster_names().is_empty(), "%s roster is empty" % who)
 	_check(NetworkSession.get_local_player() == null and NetworkSession.players.get_proxy_count() == 0, "%s has no local player or proxies" % who)
 	_check(NetworkSession.players.get_world() == null and NetworkSession.vehicles.get_vehicles().is_empty() and NetworkSession.combat.get_enemy_count() == 0, "%s player/vehicle/combat sync is detached" % who)
-	_check(_world_root.get_child_count() == 0 and get_tree().get_nodes_in_group("player").is_empty(), "%s world and player group are empty" % who)
+	_check(NetworkSession.wanted.get_director() == null and NetworkSession.wanted.get_replicas().is_empty() and NetworkSession.wanted.get_officer_count() == 0, "%s wanted sync is detached with no officers or replicas" % who)
+	_check(_world_root.get_child_count() == 0 and get_tree().get_nodes_in_group("player").is_empty() and get_tree().get_nodes_in_group("police").is_empty(), "%s world, player and police groups are empty" % who)
 	_check(_menu.visible and not _hud.visible and not _pause_menu.visible and not _debug_overlay.visible and not _loading.visible, "%s menu visible; HUD, pause, debug and loading hidden" % who)
 	_check(accepted_statuses.has(_menu.get_coop_status_text()), "%s menu status is an accepted post-session message (\"%s\")" % [who, _menu.get_coop_status_text()])
 	_check(_controls_enabled(), "%s co-op controls are enabled again" % who)
 	_hud.refresh()
 	_check(not _hud.is_coop_label_visible() and _hud.get_coop_text() == "", "%s HUD co-op label is hidden after refresh" % who)
+	_check(not _hud.is_wanted_label_visible() and not _hud.is_rob_prompt_visible() and not _hud.is_busted_banner_visible(), "%s HUD Heat widgets are hidden after refresh" % who)
 
 
 func _controls_enabled() -> bool:
@@ -365,6 +372,82 @@ func _all_guards_dead() -> bool:
 		if guard == null or not guard.is_dead():
 			return false
 	return true
+
+
+func _wanted() -> WantedDirector:
+	return get_tree().get_first_node_in_group("wanted_director") as WantedDirector
+
+
+## Every live police officer node in the world (host spawns or client replicas).
+func _police_nodes_in_world(world: Node) -> Array[EnemyController]:
+	var result: Array[EnemyController] = []
+	for node: Node in get_tree().get_nodes_in_group("police"):
+		var officer := node as EnemyController
+		if officer != null and world.is_ancestor_of(officer) and not officer.is_queued_for_deletion():
+			result.append(officer)
+	return result
+
+
+## Client: true when four inert PoliceOfficerNet_<id> replicas exist in the
+## world, are tagged as police and are still well away from the kiosk.
+func _replicas_ok(officers: Array[EnemyController], origin: Vector3) -> bool:
+	if officers.size() != 4:
+		return false
+	for officer: EnemyController in officers:
+		if not officer.is_network_replica() or not officer.is_police_officer():
+			return false
+		if not officer.is_in_group("police") or officer.is_in_group("enemies"):
+			return false
+		if not officer.name.begins_with("PoliceOfficerNet_"):
+			return false
+		if officer.get_guard_id() != &"police" or officer.is_dead():
+			return false
+		if _flat_distance(officer.global_position, origin) < 5.0:
+			return false
+	return true
+
+
+## Client: true once heat is zero, every replica is despawned and gone from the tree.
+func _client_wanted_cleared(heat: WantedDirector, world: Node) -> bool:
+	if heat.is_wanted() or heat.get_heat() != 0.0 or heat.get_stars() != 0 or heat.get_officer_count() != 0:
+		return false
+	if not NetworkSession.wanted.get_replicas().is_empty() or not _police_nodes_in_world(world).is_empty():
+		return false
+	return true
+
+
+func _officer_positions(officers: Array[EnemyController]) -> Dictionary:
+	var positions: Dictionary = {}
+	for officer: EnemyController in officers:
+		positions[officer.get_instance_id()] = officer.global_position
+	return positions
+
+
+## True when every officer is alive and has moved at least [param needed]
+## metres (flat) from its recorded position; optionally requires alert AI.
+func _officers_moved_from(officers: Array[EnemyController], positions: Dictionary, needed: float, require_alerted: bool) -> bool:
+	if officers.is_empty():
+		return false
+	for officer: EnemyController in officers:
+		if not is_instance_valid(officer) or officer.is_dead():
+			return false
+		if require_alerted and (not officer.is_alerted() or officer.get_state_name() == "PATROL"):
+			return false
+		if not positions.has(officer.get_instance_id()):
+			return false
+		var start: Vector3 = positions[officer.get_instance_id()]
+		if _flat_distance(officer.global_position, start) < needed:
+			return false
+	return true
+
+
+## Host: true once the shared wanted level is fully cleared and withdrawn.
+func _host_wanted_cleared(heat: WantedDirector) -> bool:
+	if heat.is_wanted() or heat.get_heat() != 0.0 or heat.get_stars() != 0:
+		return false
+	if heat.get_officer_count() != 0 or not heat.get_active_officers().is_empty():
+		return false
+	return NetworkSession.wanted.get_officer_count() == 0 and NetworkSession.wanted.get_alive_officer_count() == 0
 
 
 func _debug_has_all(lines: Array) -> bool:
@@ -610,6 +693,84 @@ func _run_host() -> void:
 	_check(cleared_b, "BRAVO observed the cleared encounter")
 	var cleared_c: bool = await _wait_for_flag("done_cleared_charlie", 12.0)
 	_check(cleared_c, "CHARLIE observed the cleared encounter")
+
+	# --- Co-op wanted level (Heat): robbery, police replication, clear on death ---------
+	print("\n-- host: co-op wanted level (Heat) --")
+	var heat := _wanted()
+	_check(heat != null and world.is_ancestor_of(heat) and heat.is_authority() and not heat.is_network_replica() and NetworkSession.wanted.get_director() == heat,
+		"host world holds the authoritative WantedDirector wired into WantedSync")
+	if heat == null:
+		return
+	_hud.refresh()
+	_check(not heat.is_wanted() and heat.get_officer_count() == 0 and not _hud.is_wanted_label_visible() and _police_nodes_in_world(world).is_empty(),
+		"host starts the co-op wanted phase clean: no heat, no officers, HUD wanted label hidden")
+	_write_flag("wanted_ready")
+
+	var robbed: bool = await _wait_for_flag("done_rob_bravo", 20.0)
+	_check(robbed, "BRAVO robbed the Quick Cash kiosk")
+	if not robbed:
+		return
+	var dispatched: bool = await _wait_until(func() -> bool: return heat.is_wanted() and heat.get_officer_count() == 4 and heat.get_stars() == 2, 4.0)
+	var heat_after_rob := heat.get_heat()
+	_check(dispatched and heat_after_rob >= 39.0 and heat_after_rob <= 40.01 and heat.get_wanted_text() == "WANTED [##---] 2/5",
+		"BRAVO's robbery drove the host wanted level to 40 heat / 2 stars (%.1f heat, \"%s\")" % [heat_after_rob, heat.get_wanted_text()])
+	var host_officers := _police_nodes_in_world(world)
+	_check(host_officers.size() == 4 and NetworkSession.wanted.get_officer_count() == 4 and NetworkSession.wanted.get_alive_officer_count() == 4 and heat.get_officer_target() == 4,
+		"two stars dispatch four host officers (%d police nodes, %d synced, target %d)" % [host_officers.size(), NetworkSession.wanted.get_officer_count(), heat.get_officer_target()])
+	var host_ring_ok := host_officers.size() == 4
+	for officer: EnemyController in host_officers:
+		if officer.is_network_replica() or not officer.is_police_officer() or officer.is_in_group("enemies") or officer.get_guard_id() != &"police":
+			host_ring_ok = false
+		var ring_gap := _flat_distance(officer.global_position, heat.get_kiosk_position())
+		if ring_gap < 28.5 or ring_gap > 31.5:
+			host_ring_ok = false
+	_check(host_ring_ok, "host officers are local police units spawned on the 30 m ring around the kiosk")
+	_check(not heat.state.is_replica(), "host wanted state stays authoritative (not a replica)")
+	_hud.refresh()
+	_check(_hud.is_wanted_label_visible() and _hud.get_wanted_text() == "WANTED [##---] 2/5" and _hud.get_wanted_stars() == 2,
+		"host HUD shows BRAVO's crime as WANTED [##---] 2/5 (\"%s\")" % _hud.get_wanted_text())
+	_check(not _hud.is_rob_prompt_visible(), "host player away from the kiosk sees no rob prompt while wanted")
+
+	# Debug overlay WANTED block (heat decays after the grace period, so it is not pinned).
+	await _debug_begin()
+	var overlay_ok: bool = await _wait_until(func() -> bool: return _debug_has_all(["WANTED", "Stars          2 / 5", "Officers       4 alive  /  4 target", "Kiosk          6.5, 14.5"]), 2.5)
+	_check(overlay_ok, "host debug overlay renders the co-op WANTED block (stars %d, heat %.1f, %d alive)" % [heat.get_stars(), heat.get_heat(), heat.get_alive_officer_count()])
+	await _debug_end()
+
+	var host_positions := _officer_positions(host_officers)
+	var advanced: bool = await _wait_until(func() -> bool: return _officers_moved_from(host_officers, host_positions, 2.0, true), 4.0)
+	_check(advanced, "all four host officers leave PATROL and advance on the crime scene")
+
+	var invalid_seen: bool = await _wait_for_flag("done_invalid_charlie", 10.0)
+	_check(invalid_seen, "CHARLIE sent an out-of-range robbery request")
+	var rejected_heat := heat.get_heat()
+	_check(invalid_seen and heat.get_stars() == 2 and rejected_heat < 60.0 and heat.get_officer_count() == 4 and NetworkSession.wanted.get_officer_count() == 4,
+		"host rejected CHARLIE's out-of-range robbery request: heat %.1f (not 80), 2 stars, 4 officers" % rejected_heat)
+	var replicas_b: bool = await _wait_for_flag("done_replicas_bravo", 10.0)
+	_check(replicas_b, "BRAVO observed four replicated police officers moving on the client")
+	var replicas_c: bool = await _wait_for_flag("done_replicas_charlie", 10.0)
+	_check(replicas_c, "CHARLIE observed four replicated police officers moving on the client")
+
+	# Clear the shared wanted level through BRAVO's death (reported by the owner client).
+	_write_flag("wanted_clear_now")
+	var proxy_died: bool = await _wait_until(func() -> bool: return bravo_proxy.is_dead(), 4.0)
+	_check(proxy_died, "host proxy for BRAVO reports dead after BRAVO's wanted death")
+	var cleared_host: bool = await _wait_until(func() -> bool: return _host_wanted_cleared(heat), 4.0)
+	_check(cleared_host, "BRAVO's death cleared the shared wanted level on the host and withdrew every officer (heat %.1f, %d officers)" % [heat.get_heat(), heat.get_officer_count()])
+	var police_gone: bool = await _wait_until(func() -> bool: return _police_nodes_in_world(world).is_empty(), 2.0)
+	_check(police_gone, "host police group is empty after the withdrawal")
+	_hud.refresh()
+	_check(not _hud.is_wanted_label_visible() and not _hud.is_rob_prompt_visible() and heat.get_wanted_text() == "WANTED [-----] 0/5",
+		"host HUD hides the wanted label after the shared level cleared")
+	_check(not heat.is_busted_banner_visible() and not _hud.is_busted_banner_visible(), "a wanted death clears heat without a BUSTED banner on the host")
+	await _wait_for_flag("done_wanted_death_bravo", 10.0)
+	var wanted_respawn_ok: bool = await _wait_until(func() -> bool: return not bravo_proxy.is_dead() and absf(bravo_proxy.get_health() - 100.0) <= 0.5 and _flat_distance(bravo_proxy.global_position, BRAVO_SPAWN) < 1.0 and not bravo_proxy.is_driving(), 6.0)
+	_check(wanted_respawn_ok, "host proxy for BRAVO respawns at slot 1 with full health after the wanted death (hp %.1f, %.2f m)" % [bravo_proxy.get_health(), _flat_distance(bravo_proxy.global_position, BRAVO_SPAWN)])
+	_check(not heat.is_wanted() and heat.get_officer_count() == 0 and _police_nodes_in_world(world).is_empty(), "wanted level stays cleared after BRAVO respawns")
+	var wanted_b: bool = await _wait_for_flag("done_wanted_bravo", 10.0)
+	_check(wanted_b, "BRAVO confirmed the cleared wanted level and clean respawn")
+	var wanted_c: bool = await _wait_for_flag("done_wanted_charlie", 10.0)
+	_check(wanted_c, "CHARLIE confirmed the cleared wanted level and withdrawn police replicas")
 
 	# --- CHARLIE leaves; host quits to menu; BRAVO follows -------------------------------
 	print("\n-- host: CHARLIE leaves, host returns to menu, BRAVO follows --")
@@ -935,6 +1096,88 @@ func _run_bravo() -> void:
 	_check(_hud.is_coop_label_visible() and _hud.get_coop_text() == COOP_CLIENT_3, "clearing the yard keeps the 3/3 co-op label (\"%s\")" % _hud.get_coop_text())
 	_write_flag("done_cleared_bravo")
 
+	# --- Co-op wanted level (Heat): kiosk robbery, police replicas, clear on death -------
+	print("\n-- bravo: co-op wanted level (Heat) --")
+	var heat_start: bool = await _wait_for_flag("wanted_ready", 20.0)
+	_check(heat_start, "host started the co-op wanted phase")
+	if not heat_start:
+		return
+	var heat := _wanted()
+	_check(heat != null and world.is_ancestor_of(heat) and heat.is_network_replica() and not heat.is_authority() and NetworkSession.wanted.get_director() == heat,
+		"client WantedDirector is a passive replica wired into WantedSync")
+	if heat == null:
+		return
+	_hud.refresh()
+	_check(not heat.is_wanted() and heat.get_officer_count() == 0 and not _hud.is_wanted_label_visible() and _police_nodes_in_world(world).is_empty(),
+		"client starts the wanted phase clean: no heat, no replicas, HUD wanted label hidden")
+
+	# BRAVO walks up to the Quick Cash kiosk and robs it (the host validates the proxy).
+	local.global_position = KIOSK_SPOT
+	local.velocity = Vector3.ZERO
+	await _wait_physics_frames(30)
+	_hud.refresh()
+	_check(local.is_on_floor() and heat.is_player_near_kiosk(local), "BRAVO stands on foot at the kiosk inside the rob prompt radius (%.2f m)" % _flat_distance(local.global_position, heat.get_kiosk_position()))
+	_check(_hud.get_mode() == "on_foot" and _hud.is_rob_prompt_visible() and _hud.get_rob_prompt_text() == "[F]  Rob Quick Cash",
+		"client HUD shows \"[F]  Rob Quick Cash\" at the kiosk (\"%s\")" % _hud.get_rob_prompt_text())
+	await _tap_action("rob")
+	_write_flag("done_rob_bravo")
+
+	var wanted_seen: bool = await _wait_until(func() -> bool: return heat.is_wanted() and heat.get_stars() == 2 and heat.get_officer_count() == 4, 5.0)
+	var client_heat := heat.get_heat()
+	_check(wanted_seen and client_heat >= 39.0 and client_heat <= 40.5 and heat.state.is_replica(),
+		"host replicated BRAVO's robbery to the client: %.1f heat / 2 stars (replica %s)" % [client_heat, str(heat.state.is_replica())])
+	_hud.refresh()
+	_check(_hud.is_wanted_label_visible() and _hud.get_wanted_text() == "WANTED [##---] 2/5" and _hud.get_wanted_stars() == 2,
+		"client HUD shows the replicated wanted label (\"%s\")" % _hud.get_wanted_text())
+	_check(_hud.is_rob_prompt_visible(), "rob prompt stays available at the kiosk on the client while wanted")
+
+	var replicas_ok: bool = await _wait_until(func() -> bool: return _replicas_ok(_police_nodes_in_world(world), heat.get_kiosk_position()), 4.0)
+	var replicas: Array[EnemyController] = _police_nodes_in_world(world)
+	_check(replicas_ok and NetworkSession.wanted.get_officer_count() == 4 and NetworkSession.wanted.get_alive_officer_count() == 4,
+		"client spawned four inert PoliceOfficerNet_<id> replicas in the world (%d police nodes, %d synced, %d alive)" % [replicas.size(), NetworkSession.wanted.get_officer_count(), NetworkSession.wanted.get_alive_officer_count()])
+	_check(heat.get_active_officers().size() == 4 and heat.get_officer_count() == 4, "client director resolves officers through WantedSync replicas")
+
+	var replica_positions := _officer_positions(replicas)
+	var replicas_moved: bool = await _wait_until(func() -> bool: return _officers_moved_from(replicas, replica_positions, 1.5, false), 5.0)
+	_check(replicas_moved, "all four police replicas replicate the host pursuit (each moved 1.5+ m from its spawn point)")
+
+	await _debug_begin()
+	var overlay_ok: bool = await _wait_until(func() -> bool: return _debug_has_all(["WANTED", "Stars          2 / 5", "Officers       4 alive  /  4 target", "Kiosk          6.5, 14.5"]), 2.5)
+	_check(overlay_ok, "client debug overlay renders the replicated WANTED block (stars %d, %d alive, %d replicas)" % [heat.get_stars(), heat.get_alive_officer_count(), replicas.size()])
+	await _debug_end()
+	_write_flag("done_replicas_bravo")
+
+	var clear_now: bool = await _wait_for_flag("wanted_clear_now", 15.0)
+	_check(clear_now, "host started the wanted-clear step")
+	if not clear_now:
+		return
+	local.apply_damage(999.0)
+	_check(local.is_dead() and local.get_health() == 0.0 and local.get_state_name() == "DEAD", "BRAVO dies from lethal damage while wanted (hp %.1f, state %s)" % [local.get_health(), local.get_state_name()])
+	var wanted_cleared: bool = await _wait_until(func() -> bool: return _client_wanted_cleared(heat, world), 3.0)
+	var leftover_police := _police_nodes_in_world(world)
+	_check(wanted_cleared, "BRAVO's death cleared the wanted level on the client and despawned every police replica (heat %.1f, %d police nodes left)" % [heat.get_heat(), leftover_police.size()])
+	_hud.refresh()
+	_check(not _hud.is_wanted_label_visible() and _hud.get_wanted_text() == "" and not _hud.is_rob_prompt_visible(), "client HUD hides the wanted label while dead after the clear")
+	_check(not heat.is_busted_banner_visible() and not _hud.is_busted_banner_visible(), "the wanted death clears heat without a BUSTED banner")
+	_write_flag("done_wanted_death_bravo")
+
+	var wanted_respawn: bool = await _wait_until(func() -> bool: return not local.is_dead() and local.get_health() >= 99.5, 5.0)
+	_check(wanted_respawn, "BRAVO respawns after the wanted death (hp %.1f)" % local.get_health())
+	if not wanted_respawn:
+		return
+	await _wait_physics_frames(4)
+	var wanted_landed: bool = await _wait_until(func() -> bool: return local.is_on_floor() and local.get_state_name() == "IDLE", 2.5)
+	_hud.refresh()
+	_check(wanted_landed and local.get_health() == 100.0 and local.get_state_name() == "IDLE" and _flat_distance(local.global_position, BRAVO_SPAWN) < 0.6 and not local.is_driving(),
+		"wanted respawn returns BRAVO to the slot 1 spawn with 100 hp on foot (%.2f m, state %s, hp %.1f)" % [_flat_distance(local.global_position, BRAVO_SPAWN), local.get_state_name(), local.get_health()])
+	_check(combat.get_current_index() == 0 and combat.get_weapon_data().display_name == "Vanguard P9" and combat.get_magazine() == 12 and combat.get_reserve() == 48,
+		"wanted respawn resets BRAVO's loadout to the pistol 12 / 48")
+	_check(_hud.get_health_text() == "100 / 100" and _health_state_label.text == "STABLE" and not _hud.is_wanted_label_visible(),
+		"client HUD returns to 100 / 100 STABLE with no wanted label (\"%s\" / \"%s\")" % [_hud.get_health_text(), _health_state_label.text])
+	_check(not heat.is_wanted() and heat.get_officer_count() == 0 and _police_nodes_in_world(world).is_empty() and not heat.is_busted_banner_visible(),
+		"wanted level stays cleared after BRAVO respawns (heat %.1f, %d officers)" % [heat.get_heat(), heat.get_officer_count()])
+	_write_flag("done_wanted_bravo")
+
 	# --- CHARLIE leaves; the host then ends the session ----------------------------------
 	print("\n-- bravo: CHARLIE leaves, then the host ends the session --")
 	var leave_start: bool = await _wait_for_flag("start_leave", 20.0)
@@ -1047,7 +1290,9 @@ func _run_charlie() -> void:
 	_check(enter_done, "BRAVO entered the parked car")
 	if not enter_done:
 		return
-	var bravo_driver: bool = await _wait_until(func() -> bool: return bravo_proxy != null and parked.get_driver() == bravo_proxy, 5.0)
+	# The seat change is reliable while the proxy's DRIVING flag arrives with the
+	# 20 Hz player snapshot, so wait for both before asserting.
+	var bravo_driver: bool = await _wait_until(func() -> bool: return bravo_proxy != null and parked.get_driver() == bravo_proxy and bravo_proxy.is_driving(), 5.0)
 	_check(bravo_driver and bravo_proxy != null and bravo_proxy.is_driving() and not local.is_driving() and NetworkSession.vehicles.get_local_driving_index() == -1, "replica seats BRAVO's proxy as the driver; CHARLIE stays on foot")
 	if bravo_proxy == null:
 		return
@@ -1129,6 +1374,58 @@ func _run_charlie() -> void:
 	_check(_hud.get_encounter_text() == ENCOUNTER_CLEARED_TEXT, "CHARLIE's HUD reports the yard CLEARED (\"%s\")" % _hud.get_encounter_text())
 	_check(_hud.is_coop_label_visible() and _hud.get_coop_text() == COOP_CLIENT_3, "CHARLIE keeps the 3/3 co-op label (\"%s\")" % _hud.get_coop_text())
 	_write_flag("done_cleared_charlie")
+
+	# --- Observes the co-op wanted level (Heat) -------------------------------------------
+	print("\n-- charlie: observes the co-op wanted level (Heat) --")
+	var heat_start: bool = await _wait_for_flag("wanted_ready", 25.0)
+	_check(heat_start, "host started the co-op wanted phase")
+	if not heat_start:
+		return
+	var heat := _wanted()
+	_check(heat != null and world.is_ancestor_of(heat) and heat.is_network_replica() and not heat.is_authority() and NetworkSession.wanted.get_director() == heat,
+		"CHARLIE's WantedDirector is a passive replica wired into WantedSync")
+	if heat == null:
+		return
+	var robbed: bool = await _wait_for_flag("done_rob_bravo", 15.0)
+	_check(robbed, "BRAVO robbed the Quick Cash kiosk")
+	if not robbed:
+		return
+	var wanted_seen: bool = await _wait_until(func() -> bool: return heat.is_wanted() and heat.get_stars() == 2 and heat.get_officer_count() == 4 and _replicas_ok(_police_nodes_in_world(world), heat.get_kiosk_position()), 5.0)
+	var charlie_heat := heat.get_heat()
+	_check(wanted_seen and charlie_heat >= 38.0 and charlie_heat <= 40.5,
+		"CHARLIE sees BRAVO's robbery replicated as 2 stars / 4 police replicas (%.1f heat)" % charlie_heat)
+	_hud.refresh()
+	_check(_hud.is_wanted_label_visible() and _hud.get_wanted_text() == "WANTED [##---] 2/5" and _hud.get_wanted_stars() == 2,
+		"CHARLIE's HUD shows the shared wanted label (\"%s\")" % _hud.get_wanted_text())
+	_check(not _hud.is_rob_prompt_visible() and not heat.is_player_near_kiosk(local),
+		"CHARLIE stands far from the kiosk with no rob prompt (%.2f m)" % _flat_distance(local.global_position, heat.get_kiosk_position()))
+
+	# An out-of-range robbery request from CHARLIE must be rejected by the host.
+	NetworkSession.wanted.request_robbery()
+	await _wait_process_frames(60)
+	var after_invalid := heat.get_heat()
+	_check(heat.get_stars() == 2 and after_invalid < 60.0 and heat.get_officer_count() == 4 and not heat.is_player_near_kiosk(local),
+		"CHARLIE's out-of-range robbery request added no heat on the client (%.1f heat, %d stars, %d officers)" % [after_invalid, heat.get_stars(), heat.get_officer_count()])
+	_write_flag("done_invalid_charlie")
+
+	var replicas: Array[EnemyController] = _police_nodes_in_world(world)
+	var replica_positions := _officer_positions(replicas)
+	var replicas_moved: bool = await _wait_until(func() -> bool: return _officers_moved_from(replicas, replica_positions, 1.5, false), 5.0)
+	_check(replicas_moved and replicas.size() == 4, "CHARLIE's four police replicas replicate the host pursuit (each moved 1.5+ m)")
+	_write_flag("done_replicas_charlie")
+
+	var clear_now: bool = await _wait_for_flag("wanted_clear_now", 15.0)
+	_check(clear_now, "host started the wanted-clear step")
+	if not clear_now:
+		return
+	var wanted_cleared: bool = await _wait_until(func() -> bool: return _client_wanted_cleared(heat, world), 4.0)
+	var leftover_police := _police_nodes_in_world(world)
+	_check(wanted_cleared, "CHARLIE sees the wanted level cleared and every police replica despawned (heat %.1f, %d police nodes left)" % [heat.get_heat(), leftover_police.size()])
+	_hud.refresh()
+	_check(not _hud.is_wanted_label_visible() and not _hud.is_rob_prompt_visible() and not _hud.is_busted_banner_visible() and heat.get_wanted_text() == "WANTED [-----] 0/5",
+		"CHARLIE's HUD hides the wanted label and the BUSTED banner never showed")
+	_check(not heat.is_busted_banner_visible() and not local.is_dead(), "CHARLIE stays alive when BRAVO's death clears the shared wanted level")
+	_write_flag("done_wanted_charlie")
 
 	# --- Pauses and quits to menu ---------------------------------------------------------
 	print("\n-- charlie: pauses and quits to menu --")

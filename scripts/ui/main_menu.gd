@@ -39,7 +39,7 @@ func _ready() -> void:
 	_address_edit.text = NetRules.DEFAULT_ADDRESS
 	_port_edit.text = str(NetRules.DEFAULT_PORT)
 	var version: String = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
-	_version_label.text = "BUILD %s   ·   GODOT %s   ·   CO-OP NETWORKING PROTOTYPE" % [
+	_version_label.text = "BUILD %s   ·   GODOT %s   ·   HEAT & POLICE PROTOTYPE" % [
 		version, Engine.get_version_info()["string"]
 	]
 	set_coop_status(DEFAULT_STATUS)

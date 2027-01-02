@@ -16,6 +16,11 @@ extends Node3D
 ## [CombatEncounter] that wakes when the player walks in. It is clear of the
 ## central corridor (x ~ -5) and the east-side traffic loop so existing vehicle
 ## and traffic checks never trigger it.
+##
+## Milestone 06 adds the Quick Cash kiosk just east of the spawn (around
+## x 6.5, z 14): a counter, back wall, canopy and a visual-only sign. The
+## [WantedDirector] node in [code]test_range.tscn[/code] uses the same kiosk
+## position for the rob prompt, robbery and police dispatch.
 
 ## Physics layer 1 ("world") from project.godot layer_names.
 const WORLD_LAYER := 1
@@ -39,6 +44,8 @@ const MATERIAL_COLORS := {
 	"barrier": Color(0.62, 0.63, 0.62),
 	"desert": Color(0.52, 0.45, 0.36),
 	"skyline": Color(0.30, 0.36, 0.44),
+	"kiosk": Color(0.16, 0.52, 0.56),
+	"kiosk_trim": Color(0.92, 0.62, 0.22),
 }
 
 ## Static boxes. "position" is the box centre in metres, "size" its full
@@ -97,6 +104,12 @@ const BOXES := [
 	{"position": Vector3(-38, 0.6, 14.0), "size": Vector3(1.8, 1.2, 1.8), "material": "crate"},
 	{"position": Vector3(-25.5, 0.5, 10.2), "size": Vector3(1.0, 1.0, 1.0), "material": "crate_alt"},
 	{"position": Vector3(-44.5, 0.8, 14.0), "size": Vector3(0.8, 1.6, 6.0), "material": "barrier"},
+
+	# --- Quick Cash kiosk (east of spawn): Milestone 06 robbery spot --------
+	{"position": Vector3(6.5, 0.55, 14.25), "size": Vector3(2.6, 1.1, 0.8), "material": "kiosk"},
+	{"position": Vector3(6.5, 1.65, 13.85), "size": Vector3(2.8, 2.3, 0.2), "material": "kiosk"},
+	{"position": Vector3(6.5, 2.86, 14.15), "size": Vector3(3.2, 0.16, 1.7), "material": "kiosk_trim"},
+	{"position": Vector3(6.5, 2.2, 14.0), "size": Vector3(2.0, 0.42, 0.08), "material": "kiosk_trim", "collision": false},
 ]
 
 

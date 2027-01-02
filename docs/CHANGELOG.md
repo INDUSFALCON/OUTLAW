@@ -3,6 +3,157 @@
 All notable changes to Project Outlaw. Format loosely follows Keep a Changelog; versions follow the project version in
 `project.godot` (`application/config/version`).
 
+## [0.5.0] - 2027-01-02
+
+Milestone 06: wanted level and police response ("Heat") prototype. The Test Range gains a **Quick Cash** kiosk to rob,
+a 0-100 heat / 0-5 star wanted level with decay ("evade"), police officers dispatched around the crime scene, a
+`BUSTED` arrest/respawn rule, wanted HUD widgets (wanted label, rob prompt, BUSTED banner) and an F3 `WANTED` block.
+In co-op the host owns heat and police AI: a fourth sync node (`WantedSync`) replicates heat, officers, spawns,
+BUSTED and police gunfire FX to clients, and clients can request the robbery from the kiosk. Protocol version is bumped
+to 2. The milestone also fixes two Milestone 05 test races (host-close flush and the CHARLIE driver-seat check).
+
+> Scope note: `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md` are not present in the repository
+> and no Milestone 06 direction/spec answer was received, so this milestone implements a designed **wanted-level and
+> police-response prototype** with its limits listed below rather than a claim of matching an unseen M06 spec.
+
+### Added
+
+- **Heat rules** (`scripts/systems/wanted_state.gd`, pure `RefCounted` `WantedState`): heat `0..MAX_HEAT (100)`, stars
+  `ceil(heat / HEAT_PER_STAR (20))` capped at `MAX_STARS (5)`, `get_officer_target()` = stars × `OFFICERS_PER_STAR (2)`;
+  crime table `robbery +40` (the only crime that starts a wanted level), `gunshot +8` (while wanted only, once per
+  `GUNSHOT_COOLDOWN (0.35 s)`), `guard_kill +20`, `police_kill +25` (both while wanted only); decay grace
+  `DECAY_GRACE (5.0 s)`, then `DECAY_RATE (8.0 heat/s)`; `tick(delta)`, `clear_wanted()`, replica mode
+  (`set_replica`, `apply_remote_heat`, ignores local crimes/decay, ignores non-finite heat), `get_wanted_text()`
+  (`WANTED [##---] 2/5`), signals `changed`, `stars_changed`, `crime_committed`, `wanted_cleared`.
+- **Wanted director** (`scripts/systems/wanted_director.gd`, `WantedDirector` `Node3D` in group `wanted_director`,
+  authored in `test_range.tscn` at `kiosk_position (6.5, 0, 14.5)`): solo/host authoritative, client passive replica
+  (`set_network_replica`, `apply_remote_heat`, `is_authority`, `is_network_replica`); `request_robbery(player)` and
+  host-validated `host_request_robbery(proxy)` (proxy alive, on foot, within `KIOSK_PROMPT_RADIUS 3.2` +
+  `ROB_RANGE_TOLERANCE 2.0` m of the kiosk); dispatches `OFFICERS_PER_STAR × stars` officers from
+  `scenes/ai/police_officer.tscn` on a `POLICE_SPAWN_RADIUS 30 m` ring around the crime origin (8 directions, clamped
+  to ±`MAP_LIMIT 50`, re-alerted to the crime scene every `RETARGET_INTERVAL 2.0 s` - they are not given the player's
+  live position); policies for crimes (`robbery`, `gunshot` from `EventBus.gunshot_fired` by a `PlayerController`,
+  `guard_kill`/`police_kill` only when `EnemyController.was_killed_by_player()`); dead officers are removed after
+  `CORPSE_LINGER 4.0 s` and replaced up to the star target; excess officers are withdrawn when stars drop; BUSTED:
+  on foot within `BUSTED_RADIUS 2.2 m` of a living officer for `BUSTED_TIME 1.0 s` clears the wanted level, withdraws
+  every officer, shows the `BUSTED` banner for `BUSTED_BANNER_TIME 2.5 s` and calls `apply_busted()` on the player (or
+  asks `WantedSync` to tell the proxy's owner); player death also clears the wanted level (no BUSTED banner); evading
+  (heat decay to 0) withdraws the police; signals `busted(player)`, `officers_changed`; accessors for HUD/overlay/tests.
+- **Police officer scene** (`scenes/ai/police_officer.tscn`): reuses `EnemyController` with `is_police = true`
+  (blue jacket, cyan visor, `guard_id = &"police"`, `display_name = "Police Officer"`), `max_health 70`,
+  `move_speed 2.1`, `chase_speed 4.0`, `combat_speed 2.8`, `vision_range 32` / `70°`, `fire_range 22`,
+  `fire_interval 1.1 s`, `fire_damage 8`, `aim_spread_degrees 2.0`, `rng_seed 4040`, layer 8 / mask 3.
+- **Enemy attribution** (`scripts/ai/enemy_controller.gd`): `@export is_police` (joins group `police` instead of
+  `enemies`), `receive_hit(..., from_player := false)` / `apply_damage(..., from_player := false)` track
+  `_killed_by_player`, accessors `was_killed_by_player()` and `is_police_officer()`. `PlayerCombat` and the host's
+  `CombatSync._submit_player_shot` pass `from_player = true`.
+- **Player robbery and BUSTED** (`scripts/player/player_controller.gd`): `signal busted()`, `apply_busted()` (respawns
+  at the slot spawn with full health and a fresh loadout, emits `busted`), `_try_rob_kiosk()` on the new `rob` action
+  (F / gamepad D-pad up): solo/host calls `WantedDirector.request_robbery(self)`, client calls
+  `WantedSync.request_robbery()`; rejected while dead, driving, away from the kiosk or with no director.
+- **Heat HUD and overlay:** `hud.tscn` gains `WantedLabel` (`WANTED [##---] 2/5`, amber at 1-2 stars, red at 3+),
+  `RobPrompt` (`[F]  Rob Quick Cash` near the kiosk on foot) and `BustedBanner` (`BUSTED`, top-centre, 2.5 s);
+  accessors `get_wanted_text()`, `is_wanted_label_visible()`, `get_wanted_stars()`, `is_rob_prompt_visible()`,
+  `get_rob_prompt_text()`, `is_busted_banner_visible()`; all Heat widgets hide when a world has no `WantedDirector`.
+  F3 overlay gains a `WANTED` block (`Stars n / 5`, `Heat n / 100`, `Officers n alive / n target`, `Kiosk x, z`).
+- **Test range:** Quick Cash kiosk geometry (counter, back wall, canopy, non-colliding sign; teal/orange materials) at
+  `(6.5, 14.25..14.5)`, and the `WantedDirector` node in `test_range.tscn`.
+- **Co-op wanted sync** (`scripts/multiplayer/wanted_sync.gd`, `WantedSync`, fourth child `Wanted` of `NetworkSession`):
+  host authoritative; reliable heat broadcast on stars/wanted change or ≥`HEAT_BROADCAST_STEP (1.0)` heat plus a 0.5 s
+  state+spawn heartbeat; officers get stable unit ids, reliable `_police_spawn` / `_police_despawn`, 10 Hz
+  unreliable_ordered `_police_snapshot`, and FX-only `_fx_police_shot`; clients spawn inert
+  `PoliceOfficerNet_<id>` replicas and mirror the host heat through their replica `WantedDirector`; client robbery
+  request validated against the sender's proxy; client alive→dead transition reported to the host
+  (`_report_local_death`, cleared only when the sender has a proxy); BUSTED on a **remote proxy** broadcasts the
+  banner to all clients (`_busted_banner`) and respawns the arrested player's owner client (`_player_busted`); a
+  host-local BUSTED shows the banner on the host only (clients still see the wanted level clear and the officers
+  withdraw). Host unit maps hold integer instance ids resolved through `instance_from_id()` + `is_instance_valid()`,
+  never dangling object casts.
+- **Unit tests:** new `tests/unit/test_wanted_state.gd` (11 tests): initial state, robbery, crimes requiring wanted,
+  gunshot cooldown, kill heat/cap, star thresholds, grace period, crime resets grace, decay clears wanted, explicit
+  clear, replica ignores local changes. 11 suites, 134 tests total.
+- **Smoke coverage:** `smoke_flow.gd` adds a Heat phase (kiosk prompt, robbery, 2 stars/4 officers on the ring, HUD and
+  F3 WANTED block, officer approach, BUSTED and respawn/loadout, banner timer, gunshot +8 / police kill +25, officer
+  refill after corpse linger, evade decay and withdrawal, death clear without banner) - 357 checks total.
+- **Network coverage:** `net_peer.gd` adds co-op Heat phases for host, BRAVO and CHARLIE: client robbery validated on
+  host (and an out-of-range client request rejected), replicated heat/HUD/officers moving on both clients, F3 WANTED
+  block, wanted death reported by the owner clears the shared wanted level and despawns replicas, clean respawn -
+  403 checks total (host 130, reject 31, bravo 150, charlie 92).
+- **Capture:** new `13_wanted_response.png` (kiosk rob prompt -> robbery -> wanted HUD with four dispatched police
+  live); the final menu shot is now `14_main_menu_after_session.png` (14 PNGs at 1280x720).
+
+### Changed
+
+- `NetRules.PROTOCOL_VERSION` bumped **1 -> 2** (new `WantedSync` RPCs); peers on different protocol versions are
+  rejected by the existing handshake check.
+- `project.godot` version `0.5.0` and input action `rob` (F / joypad button 11); `export_presets.cfg` Windows
+  product/file version `0.5.0` / `0.5.0.0`; main menu footer `BUILD 0.5.0   ·   GODOT 4.8-stable (official)   ·   HEAT
+  & POLICE PROTOTYPE`; HUD objective `Milestone 06 — wanted level & police response (Heat)`, footer
+  `v0.5.0 · HEAT & POLICE PROTOTYPE`.
+- `NetworkSession` creates and owns four fixed-path sync children (`Players`, `Vehicles`, `Combat`, `Wanted`) and calls
+  `wanted.setup_world()` / `detach_world()` / `on_roster_updated()` alongside the others.
+- Documentation updated to v0.5.0: README, `ARCHITECTURE.md` (new Heat/`WantedState`/`WantedDirector` section, co-op
+  wanted replication section, RPC table, HUD/input/testing), `TESTING.md`, `CHANGELOG.md`, `PERFORMANCE.md`,
+  `BUILD_AND_EXPORT.md`, `CODING_STANDARDS.md`, `ASSET_LICENSES.md`.
+
+### Fixed (found during Milestone 06 verification)
+
+- **Host-close race (Milestone 05):** `NetworkSession.end_session()` closed ENet in the same call that queued the
+  reliable `_host_closed` RPC, so the notice could be lost and clients reported `Disconnected from host.` instead of
+  `Host ended the session.`. When at least one client was notified, the host now pumps `multiplayer.poll()` and keeps
+  the transport open for `CLOSE_FLUSH_SECONDS = 0.25` s of real time (`_close_peer_after_flush`) before closing, so
+  the reliable notice is flushed first. (A first attempt waiting 2 process frames still lost the race at headless
+  frame rates and was replaced.) The network test still accepts either message; after the time-based flush BRAVO's
+  log read `Host ended the session.` in three standalone runs, the full suite run and a final non-capture run. The
+  flush is a delay, not an
+  acknowledgement: an abrupt host process death without `_host_closed` still falls back to ENet's disconnect timeout
+  and `Disconnected from host.`.
+- **CHARLIE driver-check race (Milestone 05 test):** CHARLIE's check for BRAVO's driver seat could observe the reliable
+  seat change before the 20 Hz player snapshot delivered the proxy's `DRIVING` flag. The network test now waits until
+  the parked replica's driver is BRAVO's proxy **and** that proxy reports `is_driving()`.
+
+### Verified
+
+- `tools/run_tests.ps1 -WithVisualCapture` (2027-01-02, final code with the 0.25 s close flush): all four layers
+  passed; unit tests **134 run / 0 failed** across 11 suites; integration smoke **357 checks / 0 failed**; network
+  integration **403 checks / 0 failures** (host 130, reject 31, bravo 150, charlie 92), all four peers exit 0; visual
+  capture **14 PNGs at 1280x720** plus `perf_native.json` (single solo sample while driving: 1154 fps / 146 draw
+  calls / 6,686 primitives / 371 nodes / 451 objects / 82.6 MB static / 35.3 MB video / 1.844 ms process / 0.511 ms
+  physics); headless smoke telemetry `nodes=371 static_mem=65.2 MB fps=3364`. BRAVO's menu status after the host
+  quit was `Host ended the session.` The network test alone was also run 3 consecutive times on the same code:
+  `403/0` each time, no timeouts, and `Host ended the session.` in BRAVO's log each time. After the docs were updated,
+  a final non-capture `tools/run_tests.ps1` run (unit + smoke + network, no `Tee-Object`) exited **0** with
+  `134 tests run, 0 failed`, `357 checks run, 0 failed`, `TOTAL peers=4 checks=403 failures=0` and the same BRAVO
+  status (`artifacts/exit_code_check.log`); the full `-WithVisualCapture` invocation itself was only observed through
+  its PASS lines because the logging pipeline wrapper reported a non-zero status.
+- Windows release export `tools/export_builds.ps1 -Clean`: exit 0, `exports/windows/ProjectOutlaw.exe`
+  **104,727,480 bytes (~99.9 MiB)**, FileVersion 0.5.0.0 / ProductVersion 0.5.0; PCK lists 11 scenes, 35 scripts
+  (29 game + 6 multiplayer), 1 shader, 4 data resources, 1 icon. The exported exe was only booted with
+  `--headless --quit` (exit 0, ~1.1 s, empty stderr).
+- Engine exit warning unchanged: headless smoke/capture and the host/bravo/charlie peer logs still contain the known
+  non-fatal `WARNING: 1 ObjectDB instance was leaked at exit` where applicable; exit codes stay 0.
+
+### Known limitations
+
+- The wanted level is **shared by the co-op team** (one `WantedState` on the host); there is no per-player heat. Any
+  player's death clears it for everyone.
+- Heat broadcasts from the host are coarse: immediate reliable updates trigger on star/wanted changes or a whole heat
+  point (`HEAT_BROADCAST_STEP`), with a 0.5 s heartbeat, so clients can lag by up to ~1 heat point between updates.
+- The host trusts a client's `_report_local_death` as long as the sender is a roster client with a proxy (no further
+  validation); client robbery requests are validated against the proxy's position.
+- Police officers reuse the guard `EnemyController` AI (straight-line pursuit, sight + gunfire hearing) with no unique
+  tactics, patrol routes, vehicles, sirens or reinforcements beyond the star target.
+- Only the Quick Cash kiosk can be robbed; there are no other crimes, missions or witnesses. Kiosk robbery has no
+  cooldown, animation, cash reward or persistent state.
+- Police spawn points are on a fixed 30 m ring clamped to ±50 m and are not geometry-checked.
+- Co-op BUSTED is not covered by the automated network test (solo BUSTED is); a host-local BUSTED shows the banner
+  on the host only, and the host's `_busted_banner` is only sent when a client proxy is arrested.
+- The host-close flush is a 0.25 s delay rather than an acknowledgement; an abrupt host process death still yields
+  `Disconnected from host.` on clients.
+- Milestone 05 limits that remain: LAN only, local-only pause, client-authoritative movement/ammo/regen,
+  non-colliding proxies, no full snapshot handshake, no co-op performance/bandwidth measurements, guard-shot FX not
+  deterministically asserted (police-shot FX replication is forwarded but also not asserted by the network test).
+
 ## [0.4.0] - 2027-01-01
 
 Milestone 05: native-PC three-player LAN co-op networking prototype. The Test Range can now be played by up to three

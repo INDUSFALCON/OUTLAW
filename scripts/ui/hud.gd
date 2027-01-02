@@ -10,6 +10,11 @@ extends CanvasLayer
 ## when an enterable vehicle is in range, an "[E] Enter ..." prompt. While
 ## driving it swaps the control list, hides the combat widgets and shows speed,
 ## gear, engine/body health bars and the vehicle status.
+##
+## Milestone 06 (Heat): the location panel also shows the wanted level
+## ("WANTED [##---] 2/5"), a "[F] Rob Quick Cash" prompt appears near the
+## kiosk and a BUSTED banner flashes at the top-centre while
+## [WantedDirector.is_busted_banner_visible] is true.
 
 const REFRESH_INTERVAL := 0.1
 
@@ -58,6 +63,10 @@ const DANGER_COLOR := Color(1.0, 0.42, 0.36, 1.0)
 @onready var _health_value: Label = $Root/HealthPanel/HealthBox/HealthRow/HealthValue
 @onready var _health_state_label: Label = $Root/HealthPanel/HealthBox/HealthStateLabel
 @onready var _coop_label: Label = $Root/InfoPanel/InfoBox/CoopLabel
+@onready var _wanted_label: Label = $Root/InfoPanel/InfoBox/WantedLabel
+@onready var _rob_prompt: PanelContainer = $Root/RobPrompt
+@onready var _rob_label: Label = $Root/RobPrompt/RobLabel
+@onready var _busted_banner: PanelContainer = $Root/BustedBanner
 
 var _refresh_timer: float = 0.0
 var _coop_text: String = ""
@@ -78,6 +87,12 @@ var _health_text: String = ""
 var _crosshair_visible: bool = false
 var _aiming_displayed: bool = false
 var _hit_marker_alpha: float = 0.0
+var _wanted_text: String = ""
+var _wanted_visible: bool = false
+var _wanted_stars: int = 0
+var _rob_prompt_text: String = ""
+var _rob_prompt_visible: bool = false
+var _busted_banner_visible: bool = false
 
 
 func _ready() -> void:
@@ -107,12 +122,14 @@ func refresh() -> void:
 		player = get_tree().get_first_node_in_group("player") as PlayerController
 	if player == null:
 		_apply_on_foot(null, null)
+		_apply_wanted(null)
 		return
 	var vehicle := player.get_vehicle()
 	if vehicle != null:
 		_apply_driving(vehicle)
 	else:
 		_apply_on_foot(player, player.get_nearby_vehicle())
+	_apply_wanted(player)
 
 
 ## Shows "CO-OP · MODE · n/3 · NAME / NAME" while a session is active and
@@ -233,6 +250,30 @@ func is_aiming_displayed() -> bool:
 	return _aiming_displayed
 
 
+func get_wanted_text() -> String:
+	return _wanted_text
+
+
+func is_wanted_label_visible() -> bool:
+	return _wanted_visible
+
+
+func get_wanted_stars() -> int:
+	return _wanted_stars
+
+
+func is_rob_prompt_visible() -> bool:
+	return _rob_prompt_visible
+
+
+func get_rob_prompt_text() -> String:
+	return _rob_prompt_text
+
+
+func is_busted_banner_visible() -> bool:
+	return _busted_banner_visible
+
+
 # --- Presentation ---------------------------------------------------------------
 
 func _apply_on_foot(player: PlayerController, nearby: VehicleController) -> void:
@@ -311,6 +352,42 @@ func _apply_driving(vehicle: VehicleController) -> void:
 			_status_label.add_theme_color_override("font_color", WARN_COLOR)
 		_:
 			_status_label.add_theme_color_override("font_color", OK_COLOR)
+
+
+## Milestone 06: mirrors the [WantedDirector] state into the wanted label, the
+## kiosk rob prompt and the BUSTED banner. Missing director (other worlds) hides
+## every Heat widget.
+func _apply_wanted(player: PlayerController) -> void:
+	var director := get_tree().get_first_node_in_group("wanted_director") as WantedDirector
+	if director == null:
+		_wanted_visible = false
+		_wanted_text = ""
+		_wanted_stars = 0
+		_wanted_label.visible = false
+		_wanted_label.text = ""
+		_rob_prompt_visible = false
+		_rob_prompt_text = ""
+		_rob_label.text = ""
+		_rob_prompt.visible = false
+		_busted_banner_visible = false
+		_busted_banner.visible = false
+		return
+	_wanted_visible = director.is_wanted()
+	_wanted_stars = director.get_stars() if _wanted_visible else 0
+	_wanted_text = director.get_wanted_text() if _wanted_visible else ""
+	_wanted_label.visible = _wanted_visible
+	_wanted_label.text = _wanted_text
+	if _wanted_visible:
+		_wanted_label.add_theme_color_override("font_color", DANGER_COLOR if _wanted_stars >= 3 else WARN_COLOR)
+	_rob_prompt_visible = (
+		player != null and _mode == "on_foot" and not player.is_dead()
+		and not player.is_driving() and director.is_player_near_kiosk(player)
+	)
+	_rob_prompt_text = director.get_rob_prompt_text() if _rob_prompt_visible else ""
+	_rob_label.text = _rob_prompt_text
+	_rob_prompt.visible = _rob_prompt_visible
+	_busted_banner_visible = director.is_busted_banner_visible()
+	_busted_banner.visible = _busted_banner_visible
 
 
 func _clear_combat_widgets() -> void:

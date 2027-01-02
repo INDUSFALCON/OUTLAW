@@ -216,7 +216,7 @@ func _submit_player_shot(weapon_id: StringName, origin: Vector3, directions: Pac
 			if collider != null and collider.has_method("receive_hit"):
 				var damage := WeaponBallistics.compute_damage(data, origin.distance_to(end))
 				var normal: Vector3 = result.get("normal", Vector3.UP)
-				collider.call("receive_hit", damage, end, normal, proxy.global_position)
+				collider.call("receive_hit", damage, end, normal, proxy.global_position, true)
 		if i == 0:
 			tracer_end = end
 			tracer_hit = not result.is_empty()

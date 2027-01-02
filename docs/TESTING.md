@@ -5,21 +5,22 @@ What is tested, how to run it, what was verified, and what still needs a human o
 > **Platform direction (2026-12-29): native PC only.** Windows x86_64 is the only supported target. The web checks from
 > v0.1.0 are kept below as a historical record only; the web export is legacy and unmaintained.
 >
-> **Current status: v0.4.0** (Milestone 05, three-player LAN co-op networking prototype). Figures in sections 3-6
-> and 8.1 describe the v0.4.0 tree; numbers from earlier milestones are noted only where they help show growth or as
-> a historical record. Milestone 05 scope note: `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md`
-> are not in the repository and the M05 direction question was not answered, so v0.4.0 verifies a designed **LAN
-> co-op networking prototype** with the limits listed in [ARCHITECTURE.md](ARCHITECTURE.md) section 7.7 and in 8.3
+> **Current status: v0.5.0** (Milestone 06, wanted level and police response prototype, "Heat", on top of the
+> three-player LAN co-op networking prototype). Figures in sections 3-6 and 8.1 describe the v0.5.0 tree; numbers from
+> earlier milestones are noted only where they help show growth or as a historical record. Milestone 05/06 scope note:
+> `PROJECT_OUTLAW_GDD_TDD_v1.md` and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md` are not in the repository and no M05/M06
+> direction answer was received, so v0.5.0 verifies a designed **wanted-level / police-response prototype** and its
+> co-op replication with the limits listed in [ARCHITECTURE.md](ARCHITECTURE.md) sections 6.8, 7.7, 7.8 and in 8.3
 > below.
 
 ## 1. Test layers
 
 | Layer | Location | Runs in | What it proves |
 | --- | --- | --- | --- |
-| Unit tests | `tests/unit/*.gd` via `tests/test_runner.gd` | Godot `--headless` script (a few seconds) | Pure logic: state transitions, signal rules, GameManager state machine, vehicle damage rules, traffic path/obstacle follower, vehicle exit selection, weapon ammo/reload rules, health pool, spread/falloff ballistics, enemy state machine, network rules (`NetRules`: slots, names, port, address, spawns, flags, pellet clamping) and replica health setters (`HealthPool.sync_health`, `VehicleDamage.sync_health`) |
-| Integration smoke test | `tests/integration/smoke_flow.tscn` + `.gd` | Godot `--headless --fixed-fps 60` (roughly 10-15 seconds) | The real `main.tscn` boots and the whole menu -> loading -> gameplay -> pause -> quit flow works, plus real physics locomotion, traffic autopilot/obstacle stop, vehicle enter/drive/steer/brake/reverse/handbrake/reset/exit, crash damage and wrecking, a traffic-vs-parked collision, on-foot combat (aim, fire, reload, weapon switch, yard activation/clear, damage, death/respawn/regeneration, dormant-guard wake), and both loading paths - all solo (offline) |
-| Network integration test | `tests/network/net_peer.tscn` + `.gd` via `tools/run_network_test.ps1` | Four headless Godot peers on loopback, real time (roughly 30-60 seconds, 120 s orchestrator timeout) | The real `main.tscn` in host + two clients + a rejected fourth peer: LAN session creation/join, roster/slots/spawns, 3-player cap and protocol rejection, remote proxies on every peer, player movement replication, vehicle enter/occupied-car rejection/remote driving/exit, client shot submission and host-resolved guard damage, routed player damage, death/respawn, encounter replication/`CLEARED`, leave, local pause, and host quit-to-menu |
-| Visual capture | `tests/visual/capture_screens.tscn` + `.gd` | Windowed desktop session (under a minute) | Every solo screen renders correctly; saves 13 PNGs and `perf_native.json` to `artifacts/screenshots/`. No co-op capture is taken (co-op is covered headlessly by the network test) |
+| Unit tests | `tests/unit/*.gd` via `tests/test_runner.gd` | Godot `--headless` script (a few seconds) | Pure logic: state transitions, signal rules, GameManager state machine, vehicle damage rules, traffic path/obstacle follower, vehicle exit selection, weapon ammo/reload rules, health pool, spread/falloff ballistics, enemy state machine, network rules (`NetRules`: slots, names, port, address, spawns, flags, pellet clamping), replica health setters (`HealthPool.sync_health`, `VehicleDamage.sync_health`) and wanted/Heat rules (`WantedState`: crimes, stars, grace, decay, replica) |
+| Integration smoke test | `tests/integration/smoke_flow.tscn` + `.gd` | Godot `--headless --fixed-fps 60` (roughly 15-25 seconds) | The real `main.tscn` boots and the whole menu -> loading -> gameplay -> pause -> quit flow works, plus real physics locomotion, traffic autopilot/obstacle stop, vehicle enter/drive/steer/brake/reverse/handbrake/reset/exit, crash damage and wrecking, a traffic-vs-parked collision, on-foot combat (aim, fire, reload, weapon switch, yard activation/clear, damage, death/respawn/regeneration, dormant-guard wake), the Heat loop (kiosk rob prompt/robbery, wanted HUD/F3, dispatched police, BUSTED + respawn, gunshot/guard/police kill heat, corpse linger, evade decay, death clear), and both loading paths - all solo (offline) |
+| Network integration test | `tests/network/net_peer.tscn` + `.gd` via `tools/run_network_test.ps1` | Four headless Godot peers on loopback, real time (roughly 30-60 seconds, 120 s orchestrator timeout) | The real `main.tscn` in host + two clients + a rejected fourth peer: LAN session creation/join, roster/slots/spawns, 3-player cap and protocol rejection, remote proxies on every peer, player movement replication, vehicle enter/occupied-car rejection/remote driving/exit, client shot submission and host-resolved guard damage, routed player damage, death/respawn, encounter replication/`CLEARED`, leave, local pause, host quit-to-menu, and (v0.5.0) co-op Heat: host-owned wanted level, validated client robbery, replicated heat/HUD/officers, F3 wanted block, client-death clear and replica despawn |
+| Visual capture | `tests/visual/capture_screens.tscn` + `.gd` | Windowed desktop session (under a minute) | Every solo screen renders correctly; saves 14 PNGs (incl. `13_wanted_response.png`) and `perf_native.json` to `artifacts/screenshots/`. No co-op capture is taken (co-op is covered headlessly by the network test) |
 | Manual PC QA | Checklist in section 7 | Source run and the exported `ProjectOutlaw.exe` | Real keyboard/mouse feel, pointer capture, driving and combat feel, human LAN co-op sessions, real Windows build behaviour, visuals |
 
 There is no third-party test framework or addon. `tests/test_suite.gd` provides `check_true`, `check_false`,
@@ -75,7 +76,7 @@ $godot = 'G:\Tools\Godot\4.8-stable\Godot_v4.8-stable_win64_console.exe'
 
 All commands return exit code 0 on success and 1 on failure.
 
-## 3. Unit test coverage (123 tests, 10 suites)
+## 3. Unit test coverage (134 tests, 11 suites)
 
 `tests/unit/test_player_state_machine.gd` (17 tests):
 
@@ -205,7 +206,27 @@ All commands return exit code 0 on success and 1 on failure.
   emits `wrecked` once while restoring the engine; values clamp to max and make the car drivable again; negative
   values clamp to zero and re-fire the one-shot engine/wreck transitions
 
-## 4. Integration smoke test coverage (311 checks)
+`tests/unit/test_wanted_state.gd` (11 tests, new in v0.5.0):
+
+- **initial state:** 0 heat, 0 stars, not wanted, `WANTED [-----] 0/5`, 0 officer target, no `changed`/`wanted_cleared`
+  emissions
+- **robbery:** `commit_crime(&"robbery")` adds 40 heat, enters wanted with 2 stars (`WANTED [##---] 2/5`), emits
+  `changed`, `stars_changed(2)` and `crime_committed(&"robbery", 40, 40)`
+- **crimes require a wanted level:** gunshot, guard kill and police kill while clean add no heat, keep stars at 0 and
+  do not emit `crime_committed`
+- **gunshot cooldown:** while wanted, repeated gunshots within `GUNSHOT_COOLDOWN` (0.35 s) add +8 only once; the
+  cooldown is measured in simulated time passed to `tick()`
+- **kill heat and cap:** guard kill +20 and police kill +25 while wanted; heat clamps at `MAX_HEAT` (100) and 5 stars
+- **star thresholds:** `stars_for_heat` / `set_heat` map 0 -> 0, 1..20 -> 1, 21..40 -> 2, 41..60 -> 3, 61..80 -> 4,
+  81..100 -> 5; officer target is stars x 2
+- **grace period:** `DECAY_GRACE` (5 s) blocks decay while wanted; after grace, heat decays at 8 /s
+- **crime resets grace:** a new accepted crime during/after grace resets the decay timer
+- **decay clears wanted:** sustained decay reaches 0, clears wanted, emits `wanted_cleared` once and resets stars
+- **explicit clear:** `clear_wanted()` drops to 0 immediately and emits `wanted_cleared` only when it was wanted
+- **replica ignores local changes:** `set_replica(true)` makes `commit_crime`, `tick` and `clear_wanted` no-ops;
+  `apply_remote_heat` clamps to 0..100, ignores non-finite values and clears wanted on a wanted -> 0 edge
+
+## 4. Integration smoke test coverage (357 checks)
 
 `tests/integration/smoke_flow.gd` instantiates the real `main.tscn` inside a test root and drives it without a window.
 Checks are grouped by phase:
@@ -311,9 +332,41 @@ Checks are grouped by phase:
      three weapons resupplied, and the HUD showing full health with the pistol. Non-lethal damage leaves the player at
      60 hp: HUD shows `60 / 100` with state `HURT`; health does not regenerate during the 4 s delay, then regenerates
      and caps at 100, with HUD `100 / 100` and `STABLE`.
-8. **Quit to menu and re-enter.** Quit-to-menu returns to `MAIN_MENU`, unpauses, clears the world, hides HUD/pause,
+8. **Wanted level / police response ("Heat", v0.5.0)** (`_run_wanted_checks`). Runs solo after the combat phase.
+   - **Initial state:** the world holds a `WantedDirector` (group `wanted_director`), authority and not a replica;
+     the HUD has a `RobPrompt/RobLabel` and a `BustedBanner/BustedLabel`; the wanted level starts clean (0 heat, no
+     officers, empty roster); the kiosk position is `(6.5, 0, 14.5)`; the player at spawn is outside the prompt
+     radius; every Heat widget (wanted label, rob prompt, BUSTED banner) is hidden. Pressing `rob` away from the
+     kiosk does nothing; gunfire while not wanted adds no heat (robbery is the only trigger); no rob prompt appears
+     away from the kiosk.
+   - **Robbery and dispatch:** standing at the kiosk counter is inside the prompt radius and the HUD shows
+     `[F]  Rob Quick Cash` with no enter-vehicle prompt. After `rob`: wanted with 40 heat, 2 stars, text
+     `WANTED [##---] 2/5`; the officer target is 4 and four officers spawn on the 30 m dispatch ring around the
+     kiosk as police-only nodes (group `police`, `is_police_officer()`, not in group `enemies`); the HUD wanted label
+     shows `WANTED [##---] 2/5` (2 stars) and the rob prompt stays available at the kiosk; the F3 overlay contains
+     `WANTED`, `Stars          2 / 5`, `Heat           40 / 100`, `Officers       4 alive  /  4 target` and
+     `Kiosk          6.5, 14.5`. A dispatched officer leaves `PATROL`, is alerted and closes on the kiosk crime
+     scene (distance drops by more than 0.5 m).
+   - **BUSTED:** standing next to a living officer on foot for 1 s resolves BUSTED: the `busted` signal fires once
+     on the director and once on the player, the wanted level clears (0 heat), the BUSTED banner shows with its
+     2.5 s timer, and every officer is withdrawn (0 officers). The player respawns at the start point with 100 hp
+     (within 0.6 m) and the loadout resets to the pistol 12 / 48; the HUD shows the BUSTED banner and hides the
+     wanted label/prompt; the banner then hides on the director and HUD after its timer.
+   - **Crimes, higher stars and corpse linger:** a second robbery returns to 40 heat / 2 stars. Firing while wanted
+     adds a gunshot crime (48 heat, 3 stars) and the officer target becomes 6. Killing the first officer with
+     player-caused damage (`was_killed_by_player()`, `is_police_officer()`) adds 25 heat: 73 heat, 4 stars, target 8;
+     the dead officer lingers on the roster (`get_officer_count() == 8`, `get_alive_officer_count() == 7`) while the
+     director dispatches a replacement up to the target.
+   - **Grace, decay and evade:** the wanted level holds through the 5 s grace period, then heat starts decaying;
+     once the player is far from the police, decay reaches 0 (stars 0, `WANTED [-----] 0/5`), the police are
+     withdrawn (0 officers, player alive) and the HUD hides the wanted label/prompt.
+   - **Wanted death:** a third robbery starts wanted again; lethal damage while wanted kills the player, clears
+     the wanted level (0 heat), withdraws the police with **no** BUSTED banner and hides the HUD wanted widgets
+     while dead; the player respawns clean at the start point (100 hp, within 0.6 m) and the director stays not
+     wanted.
+9. **Quit to menu and re-enter.** Quit-to-menu returns to `MAIN_MENU`, unpauses, clears the world, hides HUD/pause,
    shows menu, removes the player; a second Play loads `PLAYING`, respawns the player and leaves exactly one world.
-9. **Legacy inline loader path + ambush wake** (the loader path is kept for the retired single-threaded web export):
+10. **Legacy inline loader path + ambush wake** (the loader path is kept for the retired single-threaded web export):
    calling `_begin_loading(..., true)` enters `LOADING`, reaches `PLAYING`, spawns and lands the player, and leaves
    exactly one world. Windows builds never take this branch (`GameManager.is_web` is false), but keeping the check
    prevents the legacy code from rotting silently until it is removed. On this fresh inline-loaded world the
@@ -323,10 +376,11 @@ Checks are grouped by phase:
    Guard A; one pistol shot hits the dormant guard (60 -> 36 hp), the encounter becomes `ACTIVE`, and all three guards
    have engagement enabled and are alerted (3/3).
 
-The smoke test runs **solo** (no network session) and is unchanged by v0.4.0's co-op additions except for the extra
+The smoke test runs **solo** (no network session) and is unaffected by the co-op additions except for the extra
 menu/HUD/autoload nodes. It also prints a headless telemetry snapshot (nodes, static memory, and zeroes for rendering
-monitors, which need a display). Last recorded headless snapshot (v0.4.0 full run): `nodes=354 static_mem=63.3 MB
-video_mem=0.0 MB fps=3092 draw_calls=0 primitives=0`.
+monitors, which need a display). Last recorded headless snapshot (v0.5.0 full run; single sample, not a budget):
+`nodes=371 static_mem=65.2 MB video_mem=0.0 MB fps=3364 draw_calls=0 primitives=0` (v0.4.0 read `nodes=354
+static_mem=63.3 MB ... fps=3092`).
 
 Notes:
 
@@ -336,7 +390,9 @@ Notes:
 - **Two-frame input rule:** in Godot 4.8 under `--fixed-fps 60`, an `Input.action_press()` issued after resuming from
   `await physics_frame` is visible to `is_action_pressed()` on that tick but to `is_action_just_pressed()` only on the
   NEXT physics tick. One-shot actions (semi-auto shots, reload, weapon switch, respawn settle) therefore hold the
-  action for two physics ticks via `_press_physics_action()`; real input events do not have this delay.
+  action for two physics ticks via `_press_physics_action()`; real input events do not have this delay. The Heat
+  checks' kiosk `rob` presses use `_tap_action()` (a parsed `InputEventAction` held across two process frames, like
+  the `pause`, `interact`, `reset_vehicle` and overlay-toggle presses).
 - A single-run `--headless --check-only --script <file>` is not a useful check here because the script refers to
   autoloads (`GameManager`, `EventBus`, `NetworkSession`) that only exist when the project runs; use the test runner
   instead.
@@ -348,26 +404,29 @@ Notes:
   (quiet corner, gateway, respawn) and fire with synthetic `shoot` presses; aim is set through the same
   `look_at_point()` entry point the mouse uses.
 
-## 5. Network integration coverage (339 checks)
+## 5. Network integration coverage (403 checks)
 
 `tests/network/net_peer.gd` (attached to `tests/network/net_peer.tscn`) is one headless peer process launched and
 supervised by `tools/run_network_test.ps1`. The test runs the **real** `main.tscn` and drives it through the real
 menu co-op panel (fields, buttons, host/join signals, status line) and real input actions - not a mock transport.
-All figures below are from the v0.4.0 full run (`artifacts/network_test/logs/*.out.log`):
+All figures below are from the v0.5.0 full run (`artifacts/network_test/logs/*.out.log`):
 
 | Role | Name | Checks | Covers |
 | --- | --- | --- | --- |
-| `host` | ALPHA (slot 0) | 104 | boot/menu defaults and offline state; hosting on `--port` and entering the Test Range; roster/`HUD CO-OP · HOST · n/3 · ...`/F3 `NETWORK` block; proxies `RemotePlayer_<peer>` for BRAVO and CHARLIE at their slot spawns; 4th peer (ECHO) cleanly rejected while the roster stays at 3; BRAVO's proxy walking forward (replicated distance > 2 m); BRAVO's car enter request accepted (index 0, host car driven by the BRAVO proxy, host itself not driving); CHARLIE's proxy walks to the watch spot and stays on foot; BRAVO driving the car from 30 Hz drive input (host car moves > 2 m, peak speed > 2 m/s, upright, no damage, proxy rides the seat); BRAVO's exit request (car empty, proxy on foot off the seat, car enterable again); encounter activates when BRAVO's proxy steps into the yard (3/3 guards alerted); Guard A 60 -> 36 hp from BRAVO's submitted shot; routed 30 hp damage reaches the proxy (health drop 29-31); lethal routed damage -> proxy dead -> respawn alive at slot 1 with full health; all guards dead -> `CLEARED` + HUD; CHARLIE leaving (roster 2, one proxy, HUD 2/3); local pause while hosting; quit to menu ends the session (menu reset to default status, world/proxies cleared) and BRAVO sees the host end it |
+| `host` | ALPHA (slot 0) | 130 | boot/menu defaults and offline state; hosting on `--port` and entering the Test Range; roster/`HUD CO-OP · HOST · n/3 · ...`/F3 `NETWORK` block; proxies `RemotePlayer_<peer>` for BRAVO and CHARLIE at their slot spawns; 4th peer (ECHO) cleanly rejected while the roster stays at 3; BRAVO's proxy walking forward (replicated distance > 2 m); BRAVO's car enter request accepted (index 0, host car driven by the BRAVO proxy, host itself not driving); CHARLIE's proxy walks to the watch spot and stays on foot; BRAVO driving the car from 30 Hz drive input (host car moves > 2 m, peak speed > 2 m/s, upright, no damage, proxy rides the seat); BRAVO's exit request (car empty, proxy on foot off the seat, car enterable again); encounter activates when BRAVO's proxy steps into the yard (3/3 guards alerted); Guard A 60 -> 36 hp from BRAVO's submitted shot; routed 30 hp damage reaches the proxy (health drop 29-31); lethal routed damage -> proxy dead -> respawn alive at slot 1 with full health; all guards dead -> `CLEARED` + HUD; CHARLIE leaving (roster 2, one proxy, HUD 2/3); local pause while hosting; quit to menu ends the session (menu reset to default status, world/proxies cleared) and BRAVO sees the host end it; **v0.5.0 co-op Heat:** host world holds the authoritative `WantedDirector` wired into `WantedSync`, starts clean (no heat, no officers, HUD label hidden); BRAVO's validated kiosk robbery drives the host to 40 heat / 2 stars (`WANTED [##---] 2/5`) and dispatches four local host officers (police group, 30 m ring, target 4) with the host state still authoritative; host HUD shows the wanted label while the host player away from the kiosk sees no rob prompt; F3 renders the `WANTED` block (stars 2, heat 40, 4 alive); all four host officers leave `PATROL` and advance on the crime scene; CHARLIE's out-of-range robbery request is rejected by the host (heat stays 40, 2 stars, 4 officers); BRAVO and CHARLIE each observe four replicated police officers moving; BRAVO's wanted death marks the host proxy dead and clears the shared wanted level (0 heat, 0 officers, empty `police` group, HUD label hidden, no BUSTED banner), the proxy respawns at slot 1 with full health and the level stays cleared (confirmed back by BRAVO and CHARLIE) |
 | `reject` | ECHO | 31 | menu validation before any session (`INVALID PORT — use 1024-65535.` for non-numeric and out-of-range port text, `INVALID ADDRESS — enter a host name or IP address.` for blank/invalid address); joining a dead port (`Port + 1`) fails within 8 s with `JOIN FAILED — ...` and re-enables the controls with the session offline and no world; joining the full 3-player session shows `Connecting ...`, is rejected with the exact full-session message within 8 s, and leaves the peer offline on the menu with controls enabled, no roster/world/HUD; HUD co-op label stays hidden after both failures |
-| `bravo` | BRAVO (slot 1) | 126 | menu field entry and `Connecting to ...` status while `JOINING`; join accepted -> loads the Test Range at slot 1; HUD `CO-OP · CLIENT · 2/3 ...` then `3/3` after CHARLIE joins; host proxy `RemotePlayer_1` and CHARLIE's proxy at their slot spawns; local movement replicated (walked > 2.5 m, host confirms); parked car is an empty network index 0 replica; walking to the car, prompt, and enter request accepted -> local player is confirmed driver, hidden, capsule off, riding the seat anchor, chase camera active/current, on-foot camera released, HUD driving mode (`Vantage S4`, `N`, `0 km/h`); replicated driving (moves forward, gear `D`, HUD speed tracks within 1 km/h); exit request restores visible on-foot state, on-foot camera, collision and prompt; encounter replica turns `ACTIVE` with 3 guards and HUD `ACTIVE ... 3/3`; loadout starts Vanguard P9 12/48; a client shot is resolved by the host and the guard replica drops 60 -> 36 hp while local ammo/HUD track the shots fired; host-routed 30 damage drops local health to 70 hp with HUD `70 / 100`, `HURT`; lethal routed damage -> `DEAD` 0 hp, `0 / 100`, respawn countdown, `DOWN` weapon status, movement ignored; respawn at 100 hp, `IDLE`, slot 1 spawn, collision/model/camera restored, loadout and all three weapons resupplied, HUD `STABLE`; `CLEARED` and HUD replicate; host quits -> client returns to the main menu (unpaused, offline, roster/world cleared) showing `Disconnected from host.` (or `Host ended the session.`) |
-| `charlie` | CHARLIE (slot 2) | 78 | menu field entry and `Connecting ...`; joins as slot 2; host and BRAVO proxies at their spawns; HUD `3/3` client label; watches BRAVO's proxy walk (replicated > 1.5 m) while host proxy and local player stay put; at the watch spot, out of range of the parked car; pressing interact there does nothing; an enter request for the occupied car is sent but rejected by the host (CHARLIE stays on foot, BRAVO's proxy stays driver, HUD on foot without prompt); observes the car replica drive forward (> 1.5 m, peak > 0.8 m/s) and BRAVO exit (replica vacated, car enterable again); sees guard A replica 60 -> 36 after BRAVO's shot; sees BRAVO's proxy dead after lethal damage and respawned at slot 1 with full health; sees `CLEARED` in the encounter and HUD; local pause while a client, then quit to menu -> offline menu (default status, world/proxy cleared) |
+| `bravo` | BRAVO (slot 1) | 150 | menu field entry and `Connecting to ...` status while `JOINING`; join accepted -> loads the Test Range at slot 1; HUD `CO-OP · CLIENT · 2/3 ...` then `3/3` after CHARLIE joins; host proxy `RemotePlayer_1` and CHARLIE's proxy at their slot spawns; local movement replicated (walked > 2.5 m, host confirms); parked car is an empty network index 0 replica; walking to the car, prompt, and enter request accepted -> local player is confirmed driver, hidden, capsule off, riding the seat anchor, chase camera active/current, on-foot camera released, HUD driving mode (`Vantage S4`, `N`, `0 km/h`); replicated driving (moves forward, gear `D`, HUD speed tracks within 1 km/h); exit request restores visible on-foot state, on-foot camera, collision and prompt; encounter replica turns `ACTIVE` with 3 guards and HUD `ACTIVE ... 3/3`; loadout starts Vanguard P9 12/48; a client shot is resolved by the host and the guard replica drops 60 -> 36 hp while local ammo/HUD track the shots fired; host-routed 30 damage drops local health to 70 hp with HUD `70 / 100`, `HURT`; lethal routed damage -> `DEAD` 0 hp, `0 / 100`, respawn countdown, `DOWN` weapon status, movement ignored; respawn at 100 hp, `IDLE`, slot 1 spawn, collision/model/camera restored, loadout and all three weapons resupplied, HUD `STABLE`; `CLEARED` and HUD replicate; host quits -> client returns to the main menu (unpaused, offline, roster/world cleared) showing `Host ended the session.` (the test also accepts `Disconnected from host.`; since the 0.25 s close flush every recorded run reports `Host ended the session.`); **v0.5.0 co-op Heat:** client `WantedDirector` is a passive replica wired into `WantedSync` and starts clean; BRAVO stands at the kiosk (1.50 m) with the HUD `[F]  Rob Quick Cash` prompt; the robbery is replicated to the client (40.0 heat / 2 stars, HUD `WANTED [##---] 2/5`, rob prompt stays); four inert `PoliceOfficerNet_<id>` replicas spawn and the director resolves them through `WantedSync`; all four replicas replicate host pursuit (each moved 1.5+ m); F3 renders the replicated `WANTED` block; lethal damage while wanted clears the level on the client, despawns every police replica, hides the HUD wanted label with no BUSTED banner; BRAVO respawns at the slot 1 spawn (100 hp, `IDLE`, on foot, 0.00 m), loadout resets to pistol 12 / 48, HUD `100 / 100` `STABLE`, and the level stays cleared |
+| `charlie` | CHARLIE (slot 2) | 92 | menu field entry and `Connecting ...`; joins as slot 2; host and BRAVO proxies at their spawns; HUD `3/3` client label; watches BRAVO's proxy walk (replicated > 1.5 m) while host proxy and local player stay put; at the watch spot, out of range of the parked car; pressing interact there does nothing; an enter request for the occupied car is sent but rejected by the host (CHARLIE stays on foot, BRAVO's proxy stays driver, HUD on foot without prompt); observes the car replica drive forward (> 1.5 m, peak > 0.8 m/s) and BRAVO exit (replica vacated, car enterable again); sees guard A replica 60 -> 36 after BRAVO's shot; sees BRAVO's proxy dead after lethal damage and respawned at slot 1 with full health; sees `CLEARED` in the encounter and HUD; local pause while a client, then quit to menu -> offline menu (default status, world/proxy cleared); **v0.5.0 co-op Heat:** CHARLIE's director is a passive replica; sees BRAVO's robbery replicated (40.0 heat, 2 stars, 4 police replicas) and the shared HUD `WANTED [##---] 2/5`; stands 10.64 m from the kiosk with no rob prompt; CHARLIE's own out-of-range robbery request adds no heat on the client (40.0 heat, 2 stars, 4 officers); four police replicas replicate the host pursuit (each moved 1.5+ m); sees the shared wanted level cleared and every replica despawned (0 police nodes), the HUD wanted label hidden with the BUSTED banner never shown, and CHARLIE stays alive when BRAVO's death clears the level |
 
-**Total: 4 peers, 339 checks, 0 failures**, all four exit 0. Edge and failure paths covered by the test: a fourth
+**Total: 4 peers, 403 checks, 0 failures**, all four exit 0. Edge and failure paths covered by the test: a fourth
 joiner on a full session, a dead/unreachable port, menu validation errors, entering a car another player drives,
-leaving mid-session, host quitting while clients are in-game, a client dying and respawning, and a local pause in
-both host and client roles. Not covered by the automated network test: protocol-version mismatch rejection (the
-constant is shared by the single build; `_hello` compares `protocol != NetRules.PROTOCOL_VERSION`), non-finite/hostile
-packet payloads, real network/firewall conditions, human-driven sessions, and co-op inside the exported exe.
+an out-of-range kiosk robbery request from a client (rejected by the host, no heat added), a client dying while
+wanted (shared clear for the whole team, no BUSTED banner), leaving mid-session, host quitting while clients are
+in-game, a client dying and respawning, and a local pause in both host and client roles. Not covered by the
+automated network test: protocol-version mismatch rejection (the constant is shared by the single build; `_hello`
+compares `protocol != NetRules.PROTOCOL_VERSION`), non-finite/hostile packet payloads, co-op BUSTED banner/arrest
+(only solo BUSTED is asserted), police shot FX replication, real network/firewall conditions, human-driven sessions,
+and co-op inside the exported exe.
 
 How the peers are driven and synchronised:
 
@@ -403,15 +462,20 @@ Godot's resource scanner and exports ignore captures. It writes:
 | `10_combat_aiming.png` | after exiting the wreck, standing at the yard gateway, aiming at Guard A (over-the-shoulder aim view, 12 / 48, `ACTIVE 3/3`) |
 | `11_combat_firing.png` | right after one aimed shot (tracer, hit marker on the crosshair) |
 | `12_combat_cleared.png` | after staging the defeat of every remaining guard; HUD encounter line shows `CLEARED` |
-| `13_main_menu_after_session.png` | after returning to the main menu |
-| `perf_native.json` | final performance dictionary listing all 13 shots (see [PERFORMANCE.md](PERFORMANCE.md)) |
+| `13_wanted_response.png` | at the Quick Cash kiosk after robbing it: the two-star `WANTED [##---] 2/5` HUD line and the `[F]  Rob Quick Cash` prompt, with four police officers dispatched on the 30 m ring (mostly behind/around the kiosk in this framing) (v0.5.0) |
+| `14_main_menu_after_session.png` | after returning to the main menu (v0.5.0 renumber; v0.4.0 wrote `13_main_menu_after_session.png`) |
+| `perf_native.json` | final performance dictionary listing all 14 shots (see [PERFORMANCE.md](PERFORMANCE.md)) |
 
 The capture fails (exit 1) if gameplay does not start, the player or parked vehicle is missing, the enter prompt does
 not appear next to the parked car, `interact` does not enter the car, the pause input does not pause while driving,
 the car does not wreck on the far-wall impact, the combat encounter or its guards are missing, the player cannot exit
-the wrecked car before the combat capture, the player has no combat component, or the encounter does not read
-`CLEARED` after the staged defeat. Inspect the PNGs after running it; the images are the assertion for layout and
-rendering.
+the wrecked car before the combat capture, the player has no combat component, the encounter does not read `CLEARED`
+after the staged defeat, or (v0.5.0) the `WantedDirector`/kiosk is missing, the rob prompt does not appear at the
+kiosk, robbing does not produce a wanted level with dispatched police, or the wanted HUD is not visible for
+`13_wanted_response.png`. Inspect the PNGs after running it; the images are the assertion for layout and rendering.
+The 14 PNGs are regenerated by the run; only the images actually reviewed by a human/agent should be claimed as
+visually inspected (v0.5.0: `01_main_menu.png`, `13_wanted_response.png`, `14_main_menu_after_session.png` were
+inspected in this session's review; the rest were regenerated but not individually re-reviewed).
 
 ## 7. Manual QA checklist (native Windows)
 
@@ -423,8 +487,8 @@ items in 7.1 still apply; the v0.4.0 co-op items are listed at the end of 7.1 an
 
 - [ ] Main menu renders, Play has focus, keyboard navigation works, **Quit to Desktop** is visible and closes the app.
 - [ ] Main menu shows the `CO-OP SESSION · LAN · UP TO 3 PLAYERS` panel with fields `OUTLAW` / `127.0.0.1` / `27015`,
-      buttons `HOST CO-OP SESSION` / `JOIN SESSION`, the default status hint and the `BUILD 0.4.0 ... CO-OP
-      NETWORKING PROTOTYPE` footer; layout is readable at 1280x720 and when maximised. *(not yet done by a human)*
+      buttons `HOST CO-OP SESSION` / `JOIN SESSION`, the default status hint and the `BUILD 0.5.0 ... HEAT &
+      POLICE PROTOTYPE` footer; layout is readable at 1280x720 and when maximised. *(not yet done by a human)*
 - [ ] Entering a bad port or blank address shows the red `INVALID PORT — ...` / `INVALID ADDRESS — ...` status and stays
       on the menu. *(not yet done by a human)*
 - [ ] Play shows the loading screen and enters the Test Range with HUD and player visible; the mouse cursor is captured.
@@ -473,6 +537,19 @@ items in 7.1 still apply; the v0.4.0 co-op items are listed at the end of 7.1 an
       *(not yet done by a human)*
 - [ ] Gamepad combat: right trigger fires, left trigger aims, top face button (Y / Triangle) reloads, D-pad cycles
       weapons. *(not yet tested on physical hardware)*
+- [ ] Walk to the teal/orange **Quick Cash kiosk** just east of the spawn: `[F]  Rob Quick Cash` appears near the
+      counter and disappears outside it; `F` robs it (v0.5.0, no cooldown): the HUD shows the amber `WANTED [##---]
+      2/5` line, four police officers in blue jackets with cyan visors are dispatched ~30 m out and converge on the
+      kiosk, and F3 shows the `WANTED` block (stars, heat, officers alive/target, kiosk). *(not yet done by a human)*
+- [ ] While wanted, fire a shot (+8 heat, 3 stars, 6 officers); kill a police officer (+25 heat, 4 stars, 8 officers);
+      the killed officer's body stays ~4 s before it is removed and replaced. *(not yet done by a human)*
+- [ ] Let a living officer stand next to you on foot for ~1 s: the `BUSTED` banner appears at the top, the player
+      respawns at the spawn with 100 hp and the pistol 12 / 48, the officers withdraw, and the banner hides after
+      ~2.5 s. *(not yet done by a human)*
+- [ ] Evade: stay away from the police; the heat holds for the 5 s grace period, then decays to 0 (~8/s from 4
+      stars), the wanted HUD clears and the officers withdraw. *(not yet done by a human)*
+- [ ] Die while wanted (guard or police fire, or a lethal fall): the wanted level clears immediately with no BUSTED
+      banner, the officers withdraw, and the normal respawn follows. *(not yet done by a human)*
 - [ ] **Co-op on one PC (2-3 source instances):** launch the project in three Godot instances (`--path .`); in one
       press `HOST CO-OP SESSION` (HUD shows `CO-OP · HOST · 1/3 · OUTLAW` and the host loads the Test Range at once);
       in the other two press `JOIN SESSION` with `127.0.0.1` and port `27015` (HUD shows `CO-OP · CLIENT · 2/3` then
@@ -489,9 +566,15 @@ items in 7.1 still apply; the v0.4.0 co-op items are listed at the end of 7.1 an
       *(not yet done by a human)*
 - [ ] A fourth instance joining the full session is rejected with `JOIN FAILED — Session is full (3 players max).`
       and returns to a usable menu. *(not yet done by a human)*
-- [ ] While hosting, quit to menu (or close the window): the clients return to the main menu with a disconnect status
-      and usable controls. While a client, leave via pause -> Quit to menu: the host and remaining client see that
-      player disappear and the vehicle it drove become empty. *(not yet done by a human)*
+- [ ] **Co-op Heat:** one client robs the kiosk; every peer shows the shared wanted label, the host's officers appear
+      as moving replicas on the clients, and F3 shows the `WANTED` block on every peer. A client robbing from far
+      away does nothing. A client dying while wanted clears the shared level everywhere and withdraws the officers.
+      A host-local BUSTED or a client BUSTED: verify the banner appears on the arrested client (host-local BUSTED is
+      documented as host-only). *(not yet done by a human)*
+- [ ] While hosting, quit to menu (or close the window): the clients return to the main menu showing `Host ended the
+      session.` (normal quit; an abrupt host kill shows `Disconnected from host.`) and usable controls. While a
+      client, leave via pause -> Quit to menu: the host and remaining client see that player disappear and the
+      vehicle it drove become empty. *(not yet done by a human)*
 - [ ] Pause on the host while a client keeps playing: only the host's own view freezes (documented local-only pause).
       *(not yet done by a human)*
 
@@ -500,7 +583,7 @@ items in 7.1 still apply; the v0.4.0 co-op items are listed at the end of 7.1 an
 Not yet exercised by a human on real hardware - the automated test runs all four peers headlessly on loopback.
 
 - [ ] Two or three Windows PCs on the same LAN, all running the same build (source or exported exe; note the source
-      version and the exported version share protocol 1).
+      version and the exported version share protocol 2).
 - [ ] Host PC: Windows Firewall prompted to allow the app on private networks (or UDP 27015 allowed); host shows
       `HOSTING on port 27015 — waiting for up to 2 players...` and plays normally.
 - [ ] Client PCs enter the host's LAN IPv4 address (for example `192.168.1.20`) and port `27015`, join within a few
@@ -509,7 +592,9 @@ Not yet exercised by a human on real hardware - the automated test runs all four
       `Connection timed out.`) and re-enables the controls; a second host on the same port shows `HOST FAILED — ...`.
 - [ ] A peer running a different build/protocol is rejected with the protocol-mismatch reason.
 - [ ] Full co-op loop over LAN: walk together, one client drives the parked car with a passenger observing, yard
-      fight from two positions, guard damage and player damage/respawn, cleared yard, client leaves, host quits.
+      fight from two positions, guard damage and player damage/respawn, cleared yard, a client robs the kiosk and
+      everyone sees the shared wanted level and police replicas, a wanted death clears the team heat, client leaves,
+      host quits (client menu shows `Host ended the session.`).
 - [ ] Rough feel check: client driving latency, proxy interpolation smoothness, hit-marker accuracy versus guard
       health on the host, and whether any firewall/NAT/router configuration is needed on the test network.
 
@@ -531,7 +616,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_builds.ps1
 - [ ] Host and join a co-op session from the exported exe (two or three runs on one PC over `127.0.0.1`, or across a
       LAN): the menu co-op panel, lobby-free immediate host load, client join, HUD co-op line, proxy movement, car
       enter/drive, combat replication and host quit/disconnect work as in the source run. *(not yet done by a human;
-      the exported exe v0.4.0 was only booted with `--headless --quit`)*
+      the exported exe v0.5.0 was only booted with `--headless --quit`)*
+- [ ] The Heat loop in the exported build: rob the Quick Cash kiosk, see the wanted HUD and police response, get
+      BUSTED, evade and die while wanted, as in the source run. *(not yet done by a human; automated checks cover the
+      source run only)*
 - [ ] The process exits cleanly when quitting.
 - [ ] Any antivirus/SmartScreen prompt is noted (the build is unsigned).
 
@@ -544,26 +632,42 @@ have not been tested on web (the retired web build predates all three; ENet co-o
 
 ## 8. What was verified
 
-### 8.1 Native checks (maintained, v0.4.0)
+### 8.1 Native checks (maintained, v0.5.0)
 
-Full run on 2027-01-01: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1` (headless unit +
-integration smoke + 4-peer network test), exit code 0, summary `PASS` for all three steps.
+Full run on 2027-01-02: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_tests.ps1 -WithVisualCapture`
+(headless unit + integration smoke + 4-peer network test + windowed capture), graded PASS for all four steps
+(unit, smoke, network and capture each passed their own checks; the run log is `artifacts/full_test_run.log`). That
+full run was piped through `Tee-Object`, whose wrapper reported a non-zero pipeline status, so the unit + smoke +
+network runner (`tools/run_tests.ps1` without capture) was run once more directly after the docs update: **exit code
+0**, `134 tests run, 0 failed`, `357 checks run, 0 failed`, `TOTAL peers=4 checks=403 failures=0`, and BRAVO's menu
+status again `Host ended the session.` (`artifacts/exit_code_check.log`).
 
 | Check | How | Result |
 | --- | --- | --- |
-| Unit tests | full run (headless) | **123 tests, 0 failed** across 10 suites (17 + 2 + 14 + 19 + 9 + 14 + 8 + 9 + 22 + 9); new `test_session_rules.gd` passes all 9 tests |
-| Integration smoke test | same full run (headless `--fixed-fps 60`) | **311 checks, 0 failed**, exit 0; solo flow unchanged from v0.3.0 (section 4); headless telemetry `nodes=354 static_mem=63.3 MB video_mem=0.0 MB fps=3092 draw_calls=0 primitives=0` |
-| Network integration test | same full run (`tools/run_network_test.ps1` invoked by the runner) | **4 peers, 339 checks, 0 failures**, all peers exit 0 (host 104, reject 31, bravo 126, charlie 78), no timeouts; coverage in section 5 |
-| Windowed visual capture | separate capture-only run `tools/run_tests.ps1 -SkipUnit -SkipIntegration -SkipNetwork -WithVisualCapture` (exit 0) | **13 PNGs at 1280x720** + `perf_native.json`, exit 0; the main menu (co-op panel/footer) and gameplay HUD captures were visually inspected, the other 11 images were regenerated but not individually reviewed; perf sample (solo run, taken while driving): **1112 fps**, 146 draw calls, 6,694 primitives, 354 nodes, 455 objects, 81.4 MB static memory, 55.6 MB video memory, 3.214 ms process time, 0.678 ms physics; see [PERFORMANCE.md](PERFORMANCE.md) |
-| Windows release export | `tools/export_builds.ps1 -Clean` (default target, release) | Exit 0; `exports/windows/ProjectOutlaw.exe` rebuilt at **v0.4.0**, **104,693,312 bytes** (99.8 MB), FileVersion 0.4.0.0 / ProductVersion 0.4.0, description `Project Outlaw - native PC co-op open-world prototype`; PCK lists 10 scenes, 32 scripts (27 + 5 multiplayer scripts), 1 shader, 4 data resources (1 vehicle + 3 weapons), 1 icon |
-| Windows release build - boot | `exports/windows/ProjectOutlaw.exe --headless --quit` | Exit 0 within 20 s. The exported exe was **only booted headlessly**; windowed launch, gameplay and co-op inside the exported build were **not** exercised this milestone (v0.3.0 source runs and the headless network test cover the same code) |
+| Unit tests | full run (headless) | **134 tests, 0 failed** across 11 suites (17 + 2 + 14 + 19 + 9 + 14 + 8 + 9 + 22 + 9 + 11); new `test_wanted_state.gd` passes all 11 tests |
+| Integration smoke test | same full run (headless `--fixed-fps 60`) | **357 checks, 0 failed**; solo flow from v0.3.0/v0.4.0 plus the v0.5.0 Heat phase (section 4, item 8); headless telemetry `nodes=371 static_mem=65.2 MB video_mem=0.0 MB fps=3364 draw_calls=0 primitives=0` |
+| Network integration test | same full run (`tools/run_network_test.ps1` invoked by the runner) + three standalone `tools/run_network_test.ps1` runs on the final code before it + one final non-capture `tools/run_tests.ps1` run after the docs were updated | **4 peers, 403 checks, 0 failures**, all peers exit 0 (host 130, reject 31, bravo 150, charlie 92), no timeouts; in all five recorded runs BRAVO's menu status after the host quit was `Host ended the session.` (coverage in section 5) |
+| Windowed visual capture | same full run (`-WithVisualCapture`) | **14 PNGs at 1280x720** + `perf_native.json`; `01_main_menu.png`, `13_wanted_response.png` and `14_main_menu_after_session.png` were visually inspected (menu shows `BUILD 0.5.0 ... HEAT & POLICE PROTOTYPE`; the wanted shot shows `WANTED [##---] 2/5` and the kiosk rob prompt); the other 11 images were regenerated but not individually re-reviewed this milestone; perf sample (single solo sample taken while driving): **1154 fps**, 146 draw calls, 6,686 primitives, 371 nodes, 451 objects, 82.6 MB static memory, 35.3 MB video memory, 1.844 ms process time, 0.511 ms physics; see [PERFORMANCE.md](PERFORMANCE.md) |
+| Windows release export | `tools/export_builds.ps1 -Clean` (default target, release) on the final code | Exit 0; `exports/windows/ProjectOutlaw.exe` rebuilt at **v0.5.0**, **104,727,480 bytes** (~99.9 MiB), FileVersion 0.5.0.0 / ProductVersion 0.5.0; PCK lists 11 scenes, 35 scripts (29 game + 6 multiplayer scripts, including `wanted_state.gd`, `wanted_director.gd`, `wanted_sync.gd`), 1 shader, 4 data resources (1 vehicle + 3 weapons), 1 icon |
+| Windows release build - boot | `exports/windows/ProjectOutlaw.exe --headless --quit` | Exit 0, ~1.1 s wall-clock, stdout `Godot Engine v4.8.stable.official...`, empty stderr. The exported exe was **only booted headlessly**; windowed launch, gameplay, Heat and co-op inside the exported build were **not** exercised this milestone |
 | Engine exit warning | Observed in headless smoke, windowed capture, and network peer logs | `WARNING: 1 ObjectDB instance was leaked at exit` (one `RefCounted`) on the three network peers that load the world (host, bravo, charlie; reject has none) and in the smoke/capture runs; Godot's own exit code stays 0 |
 
-v0.4.0 paint/performance context: the capture sample is a single solo run while driving (the capture exercises no
-co-op); compare with v0.3.0's 707-1208 fps range in [PERFORMANCE.md](PERFORMANCE.md). The v0.4.0 build is 50,920 bytes
-larger than v0.3.0's 104,642,392 bytes (5 new multiplayer scripts).
+v0.5.0 performance context: the capture sample is a single solo run while driving (the capture exercises no co-op);
+the previous v0.4.0 stored sample read 1112 fps / 3.214 ms process / 55.6 MB video memory on the same machine, and the
+sample varies run to run (see [PERFORMANCE.md](PERFORMANCE.md)). The v0.5.0 build is 34,168 bytes larger than v0.4.0's
+104,693,312 bytes.
 
 ### 8.2 Historical checks
+
+**v0.4.0 native checks (2027-01-01).** Full run: `powershell -NoProfile -ExecutionPolicy Bypass -File
+tools/run_tests.ps1`, exit code 0, summary `PASS` for all three steps: unit **123 tests, 0 failed** across 10 suites;
+integration smoke **311 checks, 0 failed** (`nodes=354 static_mem=63.3 MB video_mem=0.0 MB fps=3092`); network test
+**4 peers, 339 checks, 0 failures** (host 104, reject 31, bravo 126, charlie 78); a separate capture-only run wrote
+**13 PNGs** + `perf_native.json` (1112 fps, 146 draw calls, 6,694 primitives, 354 nodes, 455 objects, 81.4 MB static,
+55.6 MB video, 3.214 ms process, 0.678 ms physics); Windows release export **104,693,312 bytes** at v0.4.0 (10 scenes,
+32 scripts = 27 + 5 multiplayer, 1 shader, 4 data resources, 1 icon), headless boot exit 0. In that milestone the
+client menu after a host quit read `Disconnected from host.` because the reliable notice raced the transport close
+(fixed in v0.5.0 by the 0.25 s close flush, section 5).
 
 **v0.3.0 native checks (2026-12-31).** Full run: `powershell -NoProfile -ExecutionPolicy Bypass -File
 tools/run_tests.ps1 -WithVisualCapture`, exit code 0, summary `PASS` for all three steps.
@@ -614,9 +718,16 @@ is retired. The v0.2.0 vehicle, v0.3.0 combat and v0.4.0 co-op code have not bee
 - **Real human mouse + keyboard combat**: aiming and firing feel, recoil, reload/weapon-switch feel, and reading
   tracers, hit markers and health in motion have only been exercised through injected input in automated runs, not by
   a person.
-- **Physical gamepad input** (on foot, driving, or combat).
-- **Gameplay inside the exported `ProjectOutlaw.exe`**: the v0.4.0 build was only booted with `--headless --quit`
-  (exit 0 within 20 s); its window, menu, solo gameplay and co-op were not exercised. v0.3.0's exe was only launched
+- **Physical gamepad input** (on foot, driving, combat, or the D-pad `rob` binding).
+- **Human play of the Heat loop**: kiosk robbery by hand, the feel of police pursuit/aim/damage, the BUSTED 1 s
+  proximity rule (including whether the 2.2 m radius feels fair), the 5 s grace / 8 heat/s decay pace, and reading
+  the wanted HUD, F3 `WANTED` block and BUSTED banner in motion have only been exercised through automated checks
+  with teleported/staged positions and synthetic input. Co-op BUSTED (banner on the arrested client, host-only local
+  banner) is not covered by the automated network test at all.
+- **Co-op Heat visual capture / performance**: there are no co-op screenshots and no measurements of the extra
+  `WantedSync` traffic (heat/spawn/despawn/snapshot RPCs).
+- **Gameplay inside the exported `ProjectOutlaw.exe`**: the v0.5.0 build was only booted with `--headless --quit`
+  (exit 0, ~1.1 s); its window, menu, solo gameplay, Heat and co-op were not exercised. v0.3.0's exe was only launched
   (window observed). All gameplay is verified in source runs (smoke test, headless network test, windowed capture).
 - **Co-op visual capture / performance**: there are no co-op screenshots and no co-op performance, bandwidth, latency
   or jitter measurements; the capture is a solo run (see [PERFORMANCE.md](PERFORMANCE.md)).
@@ -625,7 +736,7 @@ is retired. The v0.2.0 vehicle, v0.3.0 combat and v0.4.0 co-op code have not bee
   mismatch end-to-end; malformed-packet handling is verified only by unit tests of the pure validators.
 - **Opening the project interactively in the Godot editor GUI** (the project has been loaded, imported, run, tested
   and exported through the Godot CLI).
-- **Launching the debug Windows build** at v0.4.0 (not rebuilt for this milestone; the v0.1.0 one was not run either).
+- **Launching the debug Windows build** at v0.5.0 (not rebuilt for this milestone; the v0.1.0 one was not run either).
 - **Low-end target hardware** (Ryzen 3 1200 / GTX 1650 / 8 GB RAM / HDD) and 1080p rendering performance; see
   [PERFORMANCE.md](PERFORMANCE.md).
 - **Window resizing / fullscreen / multi-monitor / DPI scaling behavior.**
@@ -637,12 +748,13 @@ is retired. The v0.2.0 vehicle, v0.3.0 combat and v0.4.0 co-op code have not bee
 | `WARNING: 1 ObjectDB instance was leaked at exit` after runs that use the threaded loader - the headless smoke test, the windowed capture and the host/bravo/charlie network peers (the reject peer that never loads a world has none) | Engine-level for our usage (one `RefCounted`); documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 13. Godot's own exit code is 0. Re-check after engine updates |
 | PowerShell prints a `NativeCommandError` / `RemoteException` wrapper around that stderr warning when Godot's stderr is redirected (`2>&1` or `2>`) | Cosmetic: the wrapper is the leaked-object warning text, not a failed command; the test scripts ignore stderr text and judge the exit code plus the `RESULT` line |
 | Network peer stdout redirected to a file looks empty or truncated while running (and `print()` ordering differs) | `print()` is block-buffered when stdout is redirected; the four peers therefore coordinate through atomic flag files in `artifacts/network_test/flags/` and only print their final `RESULT` line |
-| Client end reason after the host quits may read `Disconnected from host.` instead of `Host ended the session.` | The reliable `_host_closed` notice can race the transport disconnect; both are accepted by the network test and documented in [ARCHITECTURE.md](ARCHITECTURE.md) section 7.2 |
+| Host-close notice race (fixed in v0.5.0) | Earlier builds could show `Disconnected from host.` instead of `Host ended the session.` when the host quit to menu, because closing ENet in the same call could drop the reliable `_host_closed` RPC. The first fix (wait 2 process frames) still failed in a headless run (>1000 fps makes 2 frames ~2 ms). `NetworkSession.end_session()` now pumps the multiplayer API once and keeps the transport open for `CLOSE_FLUSH_SECONDS = 0.25` s of real time; the network test still accepts either message, and BRAVO's log read `Host ended the session.` in three standalone runs, the full run and a final non-capture run after the change. An abrupt host process death still resolves as `Disconnected from host.` (section 7.2 of [ARCHITECTURE.md](ARCHITECTURE.md)) |
 | Headless telemetry shows `draw_calls=0`, `video_mem=0.0`, `primitives=0` (and a meaningless `fps`) | Expected: headless uses a dummy display; use the windowed capture or in-game F3 overlay for rendering numbers |
 | Traffic collision check ends with the parked car at 0/0 health after being rear-ended at 8.4 m/s | Observed and reported by the smoke test as INFO, not asserted as a tuning goal; damage scales are not tuned for a rear-end from the traffic car yet |
 | `prompt is grounded before jumping` / order-dependent checks | If one fails, earlier failures usually explain it; read the first FAIL line |
-| Full test run log shows `CAPTURE perf` with only the first six shots listed | The printed line is captured right after `06_vehicle_driving.png`; `perf_native.json` is written at the end and lists all 13 shots |
-| v0.3.0 final-run capture sample read 707 fps while three earlier v0.3.0-tree runs read 1067-1208 fps | Historical run-to-run variance on an uncapped sub-millisecond frame; recorded in [PERFORMANCE.md](PERFORMANCE.md). The single v0.4.0 sample reads 1112 fps and is not treated as a like-for-like comparison because only one sample was taken |
+| Full test run log shows `CAPTURE perf` with only the first six shots listed | The printed line is captured right after `06_vehicle_driving.png`; `perf_native.json` is written at the end and lists all 14 shots |
+| v0.3.0 final-run capture sample read 707 fps while three earlier v0.3.0-tree runs read 1067-1208 fps | Historical run-to-run variance on an uncapped sub-millisecond frame; recorded in [PERFORMANCE.md](PERFORMANCE.md). The single v0.4.0 sample read 1112 fps and the single v0.5.0 sample reads 1154 fps; neither is treated as a like-for-like comparison because only one sample was taken per milestone |
+| Stale `artifacts/screenshots/13_main_menu_after_session.png` from v0.4.0 | v0.5.0 renumbered the final menu shot to `14_main_menu_after_session.png` and inserted `13_wanted_response.png`; `artifacts/` is git-ignored, so an old `13_main_menu_after_session.png` can remain beside the current files after upgrading and should be ignored or deleted |
 | Network peers must not use `--fixed-fps` | The four peers run in real time; `--fixed-fps` would desynchronise the wall-clock waits and the 30 Hz/20 Hz cadence assumptions of the network test |
 | *(Legacy web)* F3 overlay showed `Static mem 0.0 MB` | `Performance.MEMORY_STATIC` was not reported in the web build; not relevant to native PC |
 

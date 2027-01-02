@@ -9,15 +9,16 @@ Built with **Godot 4.8-stable**, **GDScript only**, on the **Compatibility** ren
 > the original GDD/TDD and master prompt. The v0.1.0 web preset, web loading fallback and `tools/serve_web.mjs` remain
 > in the repository as *unmaintained legacy* until they are cleaned up; do not build new features on them.
 
-> **Status: v0.4.0 - native-PC three-player co-op networking prototype (Milestone 05).**
+> **Status: v0.5.0 - wanted level & police response prototype (Milestone 06, "Heat").**
 > This is still a prototype, not a playable game. On top of the v0.1.0 foundation (one generated test range, one local
 > third-person character, menu/loading/pause flow, Windows build, automated checks, telemetry), the v0.2.0 vehicle
-> prototype (drivable arcade sedan with damage and a looping traffic car) and the v0.3.0 combat prototype (west-side
-> combat yard, guards, firearms, health), the Test Range now supports a **LAN co-op session for up to three players**
-> (host + two clients) using Godot's built-in high-level multiplayer over ENet. Guard AI, vehicle physics, hit
-> resolution and the encounter are host-authoritative; remote players, vehicles, guards and the encounter are
-> replicated to every peer. Melee, a cover system, missions, save data, audio, matchmaking, relay/NAT traversal and a
-> dedicated server are not implemented.
+> prototype (drivable arcade sedan with damage and a looping traffic car), the v0.3.0 combat prototype (west-side
+> combat yard, guards, firearms, health) and the v0.4.0 **LAN co-op session for up to three players** (host + two
+> clients over Godot's built-in ENet multiplayer, host-authoritative guard AI, vehicle physics, hit resolution and
+> encounter), the Test Range now has a **wanted level and police response**: rob the Quick Cash kiosk to earn heat and
+> stars, get chased by dispatched police officers, get `BUSTED` or evade the heat, with the wanted level replicated in
+> co-op. Melee, a cover system, missions, save data, audio, matchmaking, relay/NAT traversal and a dedicated server are
+> not implemented.
 
 ## What works today
 
@@ -29,22 +30,42 @@ Built with **Godot 4.8-stable**, **GDScript only**, on the **Compatibility** ren
     One player hosts (slot 0) and up to two clients join slots 1 and 2; a fourth joiner is cleanly refused with
     `JOIN FAILED — Session is full (3 players max).` All peers must run the same build/protocol. Built on Godot's
     high-level multiplayer API and `ENetMultiplayerPeer` (no new dependency).
-  - **Authority:** the host owns guard AI, the encounter lifecycle, vehicle physics/drivers, and hit resolution.
-    Each peer owns its own player's locomotion, ammo/recoil, fire-rate and health pool; the host validates client
-    shots (sender in roster, alive and on foot, known weapon id, finite origin within 6 m of the shooter, at most 16
-    pellets per shot, directions near unit length) and resolves their damage.
+  - **Authority:** the host owns guard AI, the encounter lifecycle, vehicle physics/drivers, the wanted level and
+    police AI, and hit resolution. Each peer owns its own player's locomotion, ammo/recoil, fire-rate and health pool;
+    the host validates client shots (sender in roster, alive and on foot, known weapon id, finite origin within 6 m of
+    the shooter, at most 16 pellets per shot, directions near unit length), kiosk robbery requests (proxy on foot near
+    the kiosk) and resolves their damage.
   - **Replication:** player snapshots at 20 Hz (position, velocity, yaw, dead/driving/aiming/moving/sprinting flags,
     vehicle index, health), vehicle snapshots at 20 Hz (transform, velocities, engine/body health) with 30 Hz drive
-    input for remote drivers (0.3 s timeout), guard snapshots at 10 Hz, and a 0.5 s heartbeat for slow state
-    (encounter status, vehicle drivers, roster). Remote players appear as interpolated `RemotePlayer_<peer id>`
-    proxies; client vehicles are frozen `STATIC` replicas; guards and the encounter are inert replicas that mirror
-    the host.
+    input for remote drivers (0.3 s timeout), guard snapshots at 10 Hz, police officer snapshots at 10 Hz, wanted heat
+    reliably on change (stars/wanted or ≥1 heat point) with a 0.5 s heartbeat, and a 0.5 s heartbeat for slow state
+    (encounter status, vehicle drivers, police spawns, roster). Remote players appear as interpolated
+    `RemotePlayer_<peer id>` proxies; client vehicles are frozen `STATIC` replicas; guards, police officers and the
+    encounter are inert replicas that mirror the host. Protocol version is **2** (v0.4.0 was 1).
   - **Damage:** guard hits on a remote proxy are routed to the owning client (`PlayerSync.route_damage_to_owner`),
     which applies them to its own health pool and replicates the result. Vehicle health replicates to client replicas
     through `VehicleDamage.sync_health`.
   - **Co-op UI:** the HUD shows `CO-OP  ·  HOST/CLIENT  ·  n/3  ·  NAME / NAME` while a session is active; F3 adds a
     `NETWORK` block (mode, slot, peers, roster). Join errors, full sessions, protocol mismatches, timeouts
     (`Connection timed out.` after 6 s), a closed host and returns to the menu are reported on the menu status line.
+- **Wanted level & police response (new in 0.5.0, "Heat"):**
+  - **Quick Cash kiosk:** a kiosk sits just east of the spawn at `(6.5, 14.5)`. Standing on foot within 3.2 m shows
+    `[F]  Rob Quick Cash`; pressing `F` robs it and starts a wanted level at 40 heat / 2 stars.
+  - **Heat and stars:** heat runs 0-100, stars are `ceil(heat / 20)` (0-5) and the police target is 2 officers per
+    star. Robbery is the only crime that starts a wanted level; while wanted, player gunfire adds +8 (once per 0.35 s),
+    guard kills +20 and police kills +25. After 5 s without a crime, heat decays at 8/s; reaching 0 clears the wanted
+    level and withdraws the police ("evade"). Player death also clears it.
+  - **Police:** dispatches the target number of officers (`Police Officer`, blue placeholder figure, 70 hp) on a 30 m
+    ring around the crime scene. They pursue by sight and gunfire hearing like guards, are re-alerted to the crime
+    scene every 2 s, and dead officers are removed after 4 s and replaced up to the star target. Excess officers are
+    withdrawn when stars drop.
+  - **BUSTED:** standing on foot within 2.2 m of a living officer for 1 s gets the player `BUSTED`: a 2.5 s `BUSTED`
+    banner, wanted level cleared, police withdrawn and a respawn at the slot spawn with full health and a fresh loadout.
+  - **Heat HUD:** a `WANTED [##---] 2/5` label in the location panel (amber at 1-2 stars, red at 3+), the rob prompt,
+    and the `BUSTED` banner; F3 adds a `WANTED` block (stars, heat, officers alive/target, kiosk position).
+  - **Co-op:** the host owns heat and police AI; clients see the wanted label, officer replicas, police tracers and
+    the `BUSTED` banner, can rob from the kiosk (validated on the host against their proxy), and a client's death
+    clears the shared wanted level.
 - **Third-person character:** camera-relative walk (4.5 m/s), sprint (7.5 m/s), jump (7.0 m/s launch speed), gravity,
   acceleration/braking, orbit camera with spring-arm collision, mouse look (pointer lock) and gamepad look.
 - **Combat (since 0.3.0):**
@@ -86,13 +107,14 @@ Built with **Godot 4.8-stable**, **GDScript only**, on the **Compatibility** ren
     slows for corners, brakes to a stop behind a pedestrian or stationary car (speed-aware stop window), waits, and
     resumes when the road is clear.
 - **Performance overlay (F3):** FPS, frame and physics time, draw calls, primitives, objects, nodes, memory, renderer,
-  plus player telemetry, a vehicle block while driving, a combat/yard block on foot and a `NETWORK` block in a co-op
-  session (mode, local slot, peers `n / 3`, roster names in slot order).
+  plus player telemetry, a vehicle block while driving, a combat/yard block on foot, a `WANTED` block (stars, heat,
+  officers alive/target, kiosk) and a `NETWORK` block in a co-op session (mode, local slot, peers `n / 3`, roster
+  names in slot order).
 - **Windows build:** x86_64 release executable with embedded PCK (`exports/windows/ProjectOutlaw.exe`).
-- **Automated checks:** 123 headless unit tests across 10 suites, a 311-check headless integration smoke test
-  (application flow, player, traffic, vehicles, combat and enemy AI), a 4-peer headless LAN network integration test
-  (339 checks: host, two clients and a rejected joiner, 0 failures) and a windowed visual capture that saves 13
-  screenshots plus a performance JSON.
+- **Automated checks:** 134 headless unit tests across 11 suites, a 357-check headless integration smoke test
+  (application flow, player, traffic, vehicles, combat and enemy AI, wanted/police response), a 4-peer headless LAN
+  network integration test (403 checks: host, two clients and a rejected joiner, 0 failures) and a windowed visual
+  capture that saves 14 screenshots plus a performance JSON.
 - **Legacy (not maintained):** the v0.1.0 Web export preset (`exports/browser/`) and its tooling still exist in the
   repo.
 
@@ -129,6 +151,7 @@ On foot:
 | Sprint | `Shift` | Right shoulder button (RB / R1) |
 | Jump | `Space` | Bottom face button (A / Cross) |
 | Interact / enter vehicle | `E` | Left face button (X / Square) |
+| Rob Quick Cash kiosk | `F` (near the kiosk) | D-pad up |
 | Aim / fire | Right mouse button / left mouse button | Left trigger / right trigger |
 | Reload | `R` | Top face button (Y / Triangle) |
 | Next / previous weapon | `Q` or mouse wheel down / mouse wheel up | D-pad right / D-pad left |
@@ -165,11 +188,15 @@ Pausing releases the mouse so the pause menu can be used; resuming (by button or
 5. On the same PC you can test locally with two or three Godot instances (`--path .` in separate terminals or the
    editor plus one CLI run) joining `127.0.0.1`; the automated network test does exactly this headlessly.
 
-The host controls guards, vehicles, hit resolution and the encounter, so clients see the host's world state
-(interpolated). Quitting to the menu on the host ends the session for everyone (`Host ended the session.` or
-`Disconnected from host.` on clients). **Pause is local only** in this prototype: pausing on one peer does not freeze
-the others. Client movement, ammo, fire-rate and health regeneration are client-authoritative (only the shot and
-vehicle requests listed above are validated by the host), so treat this as a LAN prototype, not an anti-cheat design.
+The host controls guards, vehicles, hit resolution, the encounter, the wanted level and police AI, so clients see the
+host's world state (interpolated). Quitting to the menu on the host ends the session for everyone: the host flushes
+the reliable close notice for 0.25 s before closing ENet, so a normal quit reports `Host ended the session.` on
+clients; an abrupt host process death still falls back to ENet's disconnect timeout (`Disconnected from host.`).
+**Pause is local
+only** in this prototype: pausing on one peer does not freeze the others. Client movement, ammo, fire-rate and health
+regeneration are client-authoritative (only the shot, vehicle and kiosk-robbery requests listed above are validated by
+the host), so treat this as a LAN prototype, not an anti-cheat design. The wanted level is shared by the whole team,
+and a client's death report is trusted by the host once that client has a player proxy.
 
 ### Run the tests
 
@@ -209,24 +236,25 @@ data/
 
 scripts/
   application/main.gd    Screen flow, world loading, pause state, co-op host/join session flow
-  systems/               GameManager and EventBus autoloads
+  systems/               GameManager and EventBus autoloads; WantedState (pure heat/star rules) and WantedDirector (Heat authority)
   multiplayer/           NetRules (pure session/shot rules), NetworkSession autoload (ENet host/join, roster, RPC protocol),
-                         PlayerSync, VehicleSync, CombatSync (replication nodes owned by NetworkSession)
-  player/                PlayerController (movement, camera, vehicles, health, remote-proxy and client-driving modes) and PlayerStateMachine (pure states)
+                         PlayerSync, VehicleSync, CombatSync, WantedSync (replication nodes owned by NetworkSession)
+  player/                PlayerController (movement, camera, vehicles, health, kiosk robbery, BUSTED, remote-proxy and client-driving modes) and PlayerStateMachine (pure states)
   combat/                PlayerCombat, WeaponData, WeaponState, WeaponBallistics, HealthPool, EnemyStateMachine, CombatEncounter, CombatFx
-  ai/enemy_controller.gd Guard AI: perception (all players), combat, EnemyStateMachine execution, engagement gating, network replica mode
+  ai/enemy_controller.gd Guard/police AI: perception (all players), combat, EnemyStateMachine execution, engagement gating, kill attribution, network replica mode
   vehicle/               VehicleController, VehicleData, VehicleDamage, VehicleExit, VehicleCamera, TrafficPathFollower
-  ui/                    MainMenu (solo + co-op panel), LoadingScreen, PauseMenu, Hud (incl. co-op line), Crosshair, DebugOverlay scripts
-  world/test_range.gd    Generates the blockout test range from a declarative table
+  ui/                    MainMenu (solo + co-op panel), LoadingScreen, PauseMenu, Hud (incl. co-op line and Heat widgets), Crosshair, DebugOverlay scripts
+  world/test_range.gd    Generates the blockout test range from a declarative table (incl. the Quick Cash kiosk)
   missions/              Empty placeholder for later systems
 
 scenes/
   application/main.tscn  Root scene: WorldRoot + all UI layers
   player/player.tscn     Placeholder capsule character, segmented primitive visual, SpringArm3D camera rig, Combat node
   ai/enemy.tscn          Placeholder guard: capsule body, primitive figure and gun, EnemyController
+  ai/police_officer.tscn Placeholder police officer: same rig with blue jacket/cyan visor, EnemyController with is_police = true
   vehicles/sedan.tscn    Vantage S4 sedan: VehicleBody3D, four wheels, primitive body, chase camera rig
-  world/test_range.tscn  Test range root, env/sun, player spawn, parked + traffic sedans, CombatEncounter (guards), CombatFx
-  ui/*.tscn              Menu (with co-op panel), loading, HUD (weapon/health/crosshair/encounter/co-op line), pause and debug overlay scenes
+  world/test_range.tscn  Test range root, env/sun, player spawn, parked + traffic sedans, CombatEncounter (guards), CombatFx, WantedDirector
+  ui/*.tscn              Menu (with co-op panel), loading, HUD (weapon/health/crosshair/encounter/wanted/rob prompt/BUSTED/co-op line), pause and debug overlay scenes
   missions/              Empty placeholder
 
 assets/
@@ -236,11 +264,12 @@ assets/
 resources/ maps/         Empty placeholders (interiors, roads, sectors)
 tests/
   test_runner.gd, test_suite.gd   Zero-dependency unit test runner and base class
-  unit/                  10 suites: PlayerStateMachine, GameManager, VehicleDamage, TrafficPathFollower, VehicleExit,
-                         WeaponState, HealthPool, WeaponBallistics, EnemyStateMachine, SessionRules (NetRules + replicas)
-  integration/           Headless smoke test of the real main scene (app flow, player, traffic, vehicles, combat, AI)
-  network/               4-role headless LAN test (net_peer.tscn/.gd) run by tools/run_network_test.ps1
-  visual/                Windowed screenshot + performance capture (13 shots)
+  unit/                  11 suites: PlayerStateMachine, GameManager, VehicleDamage, TrafficPathFollower, VehicleExit,
+                         WeaponState, HealthPool, WeaponBallistics, EnemyStateMachine, SessionRules (NetRules + replicas),
+                         WantedState (heat, stars, crimes, grace, decay, replica)
+  integration/           Headless smoke test of the real main scene (app flow, player, traffic, vehicles, combat, AI, Heat)
+  network/               4-role headless LAN test (net_peer.tscn/.gd) run by tools/run_network_test.ps1 (incl. co-op Heat)
+  visual/                Windowed screenshot + performance capture (14 shots)
 tools/
   run_tests.ps1          Runs the automated checks (unit, integration, network; optional visual capture)
   run_network_test.ps1   Launches the four headless network peers and reports per-peer check totals
@@ -254,7 +283,7 @@ exports/, artifacts/     Git-ignored build outputs / captures (each has a .gdign
 
 | Document | Contents |
 | --- | --- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime structure, scene flow, loading, pause model, player design, vehicles, combat and enemy AI, co-op networking, test range, extension points |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime structure, scene flow, loading, pause model, player design, vehicles, combat and enemy AI, wanted level/police response ("Heat"), co-op networking, test range, extension points |
 | [docs/BUILD_AND_EXPORT.md](docs/BUILD_AND_EXPORT.md) | Windows export (supported), helper scripts, manual export, legacy web export notes |
 | [docs/TESTING.md](docs/TESTING.md) | Test layers, commands, unit/smoke/network coverage, native QA checklist, what was verified, legacy web notes |
 | [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) | GDScript, scene, platform, multiplayer, testing and Git rules |
@@ -264,31 +293,44 @@ exports/, artifacts/     Git-ignored build outputs / captures (each has a .gdign
 
 Design references: `PROJECT_OUTLAW_GDD_TDD_v1.md` (GDD/TDD) and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md`, superseded on
 browser-first delivery by the native-PC-only decision above. (Both reference files are absent from this repository.)
-The v0.4.0 networking prototype is documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) section 7; system-specific
-documents suggested by the master prompt (world streaming, save system, performance budget) will be added when those
-systems exist; this repository documents only what is implemented.
+The v0.5.0 "Heat" wanted-level/police-response prototype is documented in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) section 6.8 (rules and director) and section 7.8 (co-op replication); the
+v0.4.0 co-op networking prototype is in section 7. System-specific documents suggested by the master prompt (world
+streaming, save system, performance budget) will be added when those systems exist; this repository documents only
+what is implemented.
 
 ## Scope boundaries (what is intentionally not here yet)
 
-- **Co-op networking prototype limits (v0.4.0):** LAN only (no relay, NAT traversal, matchmaking, lobby, ready-up,
-  chat, voice, dedicated server or reconnect/resume); all peers must run the same build and protocol version (1);
-  at most 3 players (host + 2 clients); pause is local only and does not freeze remote peers; client movement,
-  ammo/fire-rate and health regeneration are client-authoritative and not host-validated (the host validates shot
-  sender/roster/alive/on-foot/weapon id/origin <= 6 m/pellet cap 16/direction length, vehicle enter/exit/reset
-  requests and 30 Hz drive input with a 0.3 s timeout); remote proxies are non-colliding and hidden while driving or
-  dead; client hit markers/tracers use local replica positions before the host's authoritative result; late joiners
-  converge from heartbeats rather than a full state snapshot; the host-close notice can race the transport
-  disconnect so a client may report `Disconnected from host.` instead of `Host ended the session.`; no co-op/network
-  performance or bandwidth/latency measurements exist yet.
+- **Co-op networking prototype limits (v0.4.0, updated in v0.5.0):** LAN only (no relay, NAT traversal, matchmaking,
+  lobby, ready-up, chat, voice, dedicated server or reconnect/resume); all peers must run the same build and protocol
+  version (**2** since v0.5.0); at most 3 players (host + 2 clients); pause is local only and does not freeze remote
+  peers; client movement, ammo/fire-rate and health regeneration are client-authoritative and not host-validated (the
+  host validates shot sender/roster/alive/on-foot/weapon id/origin <= 6 m/pellet cap 16/direction length, vehicle
+  enter/exit/reset requests with 30 Hz drive input and a 0.3 s timeout, and kiosk robbery requests against the proxy);
+  remote proxies are non-colliding and hidden while driving or dead; client hit markers/tracers use local replica
+  positions before the host's authoritative result; late joiners converge from heartbeats rather than a full state
+  snapshot; a normal host quit pumps the multiplayer API and keeps the transport open for 0.25 s (`CLOSE_FLUSH_SECONDS`)
+  so the close notice is flushed before ENet closes (a delay, not an acknowledgement), while an abrupt host process
+  death still falls back to ENet's disconnect timeout; no co-op/network performance or bandwidth/latency measurements
+  exist yet.
+- **Wanted level / police response prototype limits (v0.5.0, "Heat"):** one **shared team wanted level** on the host
+  (no per-player heat; any player's death clears it for everyone); heat broadcasts are coarse (reliable update on
+  star/wanted change or a whole heat point, plus a 0.5 s heartbeat, so clients can lag by up to ~1 heat point); the
+  host trusts a client's death report once the sender has a proxy; police officers reuse the guard AI (straight-line
+  pursuit by sight and gunfire hearing) with no unique tactics, patrol routes, vehicles, sirens or reinforcements
+  beyond the star target; only the Quick Cash kiosk can be robbed (no cooldown, animation, cash reward or persistent
+  state), and there are no other crimes, missions or witnesses; police spawn on a fixed 30 m ring clamped to +/-50 m,
+  not geometry-checked; co-op BUSTED (banner/arrest RPCs) and police-shot FX replication are not covered by the
+  automated network test, and a host-local BUSTED shows the banner on the host only.
 - **Combat prototype limits:** no melee, no dedicated cover-snap/take-cover system (guards retreat away from the player
   and cover crates exist in the yard as geometry but are not read as tactical cover), no weapon pickup/inventory, no
   weapon models, animations or audio, and no player-vs-vehicle gunfire damage. Guards are one archetype with fixed
   stats; there are no reinforcements, squads, patrol routes beyond the yard loop, or NPCs outside the yard.
-- No wanted system, missions, interiors, world streaming, or civilian pedestrians. Traffic is one car following a
-  hand-authored waypoint loop, not a traffic system.
+- No missions, interiors, world streaming, or civilian pedestrians. Traffic is one car following a hand-authored
+  waypoint loop, not a traffic system.
 - No vehicle variety, tuning UI, repair interaction, vehicle audio, wheel rotation visuals or deformation.
 - No save system, settings menu, audio, animation rig, launcher, or online services.
-- The character, guards and the Vantage S4 are placeholders built from Godot primitives; the test range is a blockout,
-  not San Cordova.
+- The character, guards, police officers and the Vantage S4 are placeholders built from Godot primitives; the test
+  range is a blockout, not San Cordova.
 - No code license has been chosen yet; all code and assets in this repository were created for this project unless
   listed otherwise in [docs/ASSET_LICENSES.md](docs/ASSET_LICENSES.md).

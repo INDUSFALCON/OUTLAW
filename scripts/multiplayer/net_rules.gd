@@ -2,17 +2,19 @@ class_name NetRules
 extends RefCounted
 ## Pure rules for the Milestone 05 co-op networking prototype.
 ##
+## Milestone 06 bumped the protocol for the wanted-level sync node.
 ## No scene-tree or transport dependencies, so slot assignment, name and
 ## address validation, spawn placement and shot validation are unit tested
-## headlessly. [NetworkSession] and the three sync nodes use these helpers on
-## every peer so all peers agree on the same limits and spawn points.
+## headlessly. [NetworkSession] and the sync nodes use these helpers on every
+## peer so all peers agree on the same limits and spawn points.
 
 ## Host plus two clients (three-player co-op, GDD/TDD section 7).
 const MAX_PLAYERS := 3
 const DEFAULT_PORT := 27015
 const DEFAULT_ADDRESS := "127.0.0.1"
 ## Bumped whenever the RPC layout changes; mismatched peers are rejected.
-const PROTOCOL_VERSION := 1
+## 1: Milestone 05 co-op session; 2: Milestone 06 wanted sync node added.
+const PROTOCOL_VERSION := 2
 const MAX_NAME_LENGTH := 16
 const DEFAULT_NAME := "OUTLAW"
 const PORT_MIN := 1024

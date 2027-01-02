@@ -149,7 +149,7 @@ func _try_fire(weapon: WeaponState) -> void:
 				var normal: Vector3 = result.get("normal", Vector3.UP)
 				var applied := true
 				if not prediction_only:
-					applied = bool(collider.call("receive_hit", damage, end, normal, _player.global_position))
+					applied = bool(collider.call("receive_hit", damage, end, normal, _player.global_position, true))
 				if applied:
 					any_hit = true
 					total_damage += damage

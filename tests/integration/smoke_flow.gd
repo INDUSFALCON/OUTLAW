@@ -140,6 +140,7 @@ func _run() -> void:
 	await _run_vehicle_checks(world, hud, debug_label)
 	await _run_traffic_collision_check()
 	await _run_combat_checks(world, hud, debug_label)
+	await _run_wanted_checks(world, hud, debug_label)
 
 	# --- Quit to main menu and re-enter ----------------------------------------
 	await _tap_action("pause")
@@ -895,6 +896,162 @@ func _run_ambush_wake_check(hunter: PlayerController) -> void:
 			alerted += 1
 	_check(engaged == 3 and alerted == 3, "waking the encounter enables engagement and alerts all three guards (%d engaged, %d alerted)" % [engaged, alerted])
 	Input.action_release("shoot")
+
+
+## Milestone 06 "Heat": kiosk robbery, police dispatch, BUSTED, gunfire/police
+## kill heat, evade decay and death-clear. Runs after the combat checks, with
+## the yard cleared and the player at spawn on foot with full health.
+func _run_wanted_checks(world: Node, hud: Hud, debug_label: Label) -> void:
+	print("\n-- wanted (Heat): kiosk robbery, dispatch, BUSTED, crimes, evade, death --")
+	var director := get_tree().get_first_node_in_group("wanted_director") as WantedDirector
+	_check(director != null and world.is_ancestor_of(director), "test range holds a WantedDirector in the wanted_director group")
+	_check(hud.get_node_or_null("Root/RobPrompt/RobLabel") != null and hud.get_node_or_null("Root/BustedBanner/BustedLabel") != null, "HUD has a rob prompt and a BUSTED banner")
+	if director == null:
+		return
+	var combat := _player.get_combat()
+	var spawn_point := Vector3(0.0, 0.0, 16.0)
+	var kiosk_spot := Vector3(6.5, 0.15, 16.0)
+	_check(director.is_authority() and not director.is_network_replica(), "solo director is the authority, not a replica")
+	_check(not director.is_wanted() and director.get_officer_count() == 0 and director.get_active_officers().is_empty(), "wanted level starts clean with no officers")
+	_check(director.get_kiosk_position().is_equal_approx(Vector3(6.5, 0.0, 14.5)), "kiosk position matches the test range kiosk")
+	_check(not director.is_player_near_kiosk(_player), "player at spawn is outside the kiosk prompt radius")
+	hud.refresh()
+	_check(not hud.is_wanted_label_visible() and not hud.is_rob_prompt_visible() and not hud.is_busted_banner_visible(), "HUD hides every Heat widget while not wanted")
+
+	# --- Edge cases before any robbery ---------------------------------------
+	await _place_player(Vector3(0.0, 0.15, 16.0))
+	await _tap_action("rob")
+	await _wait_physics_frames(2)
+	_check(not director.is_wanted() and director.get_heat() == 0.0 and director.get_officer_count() == 0, "rob input away from the kiosk does nothing")
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	await _wait_physics_frames(2)
+	_check(not director.is_wanted() and director.get_heat() == 0.0, "gunfire while not wanted adds no heat (robbery is the only trigger)")
+	hud.refresh()
+	_check(not hud.is_rob_prompt_visible(), "no rob prompt away from the kiosk")
+
+	# --- Phase A: robbery, dispatch, overlay, BUSTED -------------------------
+	var busted_events: Array[int] = [0]
+	var player_busted: Array[int] = [0]
+	director.busted.connect(func(_p: PlayerController) -> void:
+		busted_events[0] += 1
+	)
+	_player.busted.connect(func() -> void:
+		player_busted[0] += 1
+	)
+	await _place_player(kiosk_spot)
+	_check(director.is_player_near_kiosk(_player), "player at the kiosk counter is inside the rob prompt radius")
+	hud.refresh()
+	_check(hud.is_rob_prompt_visible() and hud.get_rob_prompt_text() == "[F]  Rob Quick Cash", "HUD shows \"[F]  Rob Quick Cash\" near the kiosk (\"%s\")" % hud.get_rob_prompt_text())
+	_check(not hud.is_enter_prompt_visible(), "no enter-vehicle prompt at the kiosk")
+	await _tap_action("rob")
+	var dispatched: bool = await _wait_until(func() -> bool: return director.get_officer_count() == 4, 10)
+	_check(director.is_wanted() and is_equal_approx(director.get_heat(), 40.0) and director.get_stars() == 2 and director.get_wanted_text() == "WANTED [##---] 2/5",
+		"robbing the kiosk starts a 2-star wanted level at 40 heat (\"%s\")" % director.get_wanted_text())
+	_check(dispatched and director.get_officer_target() == 4, "two stars dispatch four officers (%d)" % director.get_officer_count())
+	var officers_ok := director.get_active_officers().size() == 4
+	for officer: EnemyController in director.get_active_officers():
+		if not officer.is_police_officer() or not officer.is_in_group("police") or officer.is_in_group("enemies"):
+			officers_ok = false
+		if _flat_distance(officer.global_position, director.get_kiosk_position()) < 20.0:
+			officers_ok = false
+	_check(officers_ok, "officers are police-only, spawned on the dispatch ring well outside view range")
+	hud.refresh()
+	_check(hud.is_wanted_label_visible() and hud.get_wanted_text() == "WANTED [##---] 2/5" and hud.get_wanted_stars() == 2, "HUD shows the two-star wanted label (\"%s\")" % hud.get_wanted_text())
+	_check(hud.is_rob_prompt_visible(), "rob prompt stays available at the kiosk while wanted")
+	await _tap_action("toggle_debug_overlay")
+	_check(debug_label.text.contains("WANTED") and debug_label.text.contains("Stars          2 / 5") and debug_label.text.contains("Heat           40 / 100")
+		and debug_label.text.contains("Officers       4 alive  /  4 target") and debug_label.text.contains("Kiosk          6.5, 14.5"),
+		"debug overlay renders the WANTED block")
+	await _tap_action("toggle_debug_overlay")
+
+	# Officers are alerted to the kiosk crime scene and advance on it.
+	var anchor_officer: EnemyController = director.get_active_officers()[0]
+	var approach_start := _flat_distance(anchor_officer.global_position, director.get_kiosk_position())
+	await _wait_physics_frames(90)
+	var anchor_valid := is_instance_valid(anchor_officer) and not anchor_officer.is_dead()
+	_check(anchor_valid and anchor_officer.get_state_name() != "PATROL", "dispatched officers are alerted and advance on the crime scene (state %s)" % (anchor_officer.get_state_name() if anchor_valid else "gone"))
+	var approach_now := _flat_distance(anchor_officer.global_position, director.get_kiosk_position()) if anchor_valid else approach_start
+	_check(anchor_valid and approach_now < approach_start - 0.5, "officer closes on the kiosk crime scene (%.1f -> %.1f m)" % [approach_start, approach_now])
+
+	# Hold the player next to a living officer until BUSTED triggers.
+	var busted := false
+	for i: int in 180:
+		if not director.is_wanted():
+			busted = true
+			break
+		var live: Array[EnemyController] = director.get_active_officers()
+		if live.is_empty():
+			break
+		if _player.get_health() < 100.0:
+			_player.heal(40.0)
+		_player.global_position = live[0].global_position + Vector3(0.8, 0.05, 0.0)
+		_player.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+	await _wait_physics_frames(2)
+	_check(busted and not director.is_wanted() and director.get_heat() == 0.0, "standing next to an officer for 1 s gets the player BUSTED and clears the wanted level")
+	_check(busted_events[0] == 1 and player_busted[0] == 1, "BUSTED emits the director and player signals once each (%d / %d)" % [busted_events[0], player_busted[0]])
+	_check(director.is_busted_banner_visible() and director.get_busted_banner_time() > 0.0 and director.get_banner_text() == "BUSTED", "BUSTED banner timer starts at 2.5 s")
+	_check(director.get_officer_count() == 0 and director.get_active_officers().is_empty(), "BUSTED withdraws every officer")
+	_check(not _player.is_dead() and _player.get_health() == 100.0 and _flat_distance(_player.global_position, spawn_point) < 0.6,
+		"BUSTED respawns the player at the start point with full health (%.2f m)" % _flat_distance(_player.global_position, spawn_point))
+	_check(combat != null and combat.get_current_index() == 0 and combat.get_magazine() == 12 and combat.get_reserve() == 48, "BUSTED resets the loadout to pistol 12 / 48")
+	hud.refresh()
+	_check(hud.is_busted_banner_visible() and not hud.is_wanted_label_visible() and not hud.is_rob_prompt_visible(), "HUD shows the BUSTED banner and clears the wanted widgets")
+	await _wait_physics_frames(160)
+	_check(not director.is_busted_banner_visible(), "BUSTED banner hides after its 2.5 s timer")
+	hud.refresh()
+	_check(not hud.is_busted_banner_visible(), "HUD hides the BUSTED banner after the timer")
+
+	# --- Phase B: gunshot, police kill, escape and evade ---------------------
+	await _place_player(kiosk_spot)
+	await _tap_action("rob")
+	var dispatched_b: bool = await _wait_until(func() -> bool: return director.get_officer_count() == 4, 10)
+	_check(dispatched_b and is_equal_approx(director.get_heat(), 40.0) and director.get_stars() == 2, "second robbery starts wanted again (40 heat, 2 stars)")
+	Input.action_press("shoot")
+	await _wait_physics_frames(2)
+	Input.action_release("shoot")
+	await _wait_physics_frames(1)
+	_check(is_equal_approx(director.get_heat(), 48.0) and director.get_stars() == 3, "firing while wanted adds a gunshot crime (48 heat, 3 stars)")
+	var six: bool = await _wait_until(func() -> bool: return director.get_officer_count() == 6, 15)
+	_check(six and director.get_officer_target() == 6, "three stars dispatch six officers (%d, target %d)" % [director.get_officer_count(), director.get_officer_target()])
+	var victim: EnemyController = director.get_active_officers()[0]
+	victim.apply_damage(999.0, _player.global_position, true)
+	_check(victim.is_dead() and victim.was_killed_by_player() and victim.is_police_officer(), "the first officer dies from player-caused damage")
+	var eight: bool = await _wait_until(func() -> bool: return director.get_officer_count() == 8, 15)
+	_check(is_equal_approx(director.get_heat(), 73.0) and director.get_stars() == 4 and director.get_officer_target() == 8,
+		"a police kill adds 25 heat (%.0f heat, %d stars, target %d)" % [director.get_heat(), director.get_stars(), director.get_officer_target()])
+	_check(eight and director.get_officer_count() == 8 and director.get_alive_officer_count() == 7, "the dead officer lingers on the roster (%d officers, %d alive)" % [director.get_officer_count(), director.get_alive_officer_count()])
+	if _player.get_health() < 100.0:
+		_player.heal(100.0)
+	await _place_player(Vector3(-48.0, 0.15, -48.0))
+	_check(director.is_wanted(), "wanted level holds during the 5 s grace period")
+	var grace_hold: bool = await _wait_until(func() -> bool: return director.get_heat() < 72.9, 330)
+	_check(grace_hold and director.is_wanted(), "heat starts decaying after the grace period (%.1f)" % director.get_heat())
+	var evaded: bool = await _wait_until(func() -> bool: return not director.is_wanted(), 900)
+	_check(evaded and director.get_heat() == 0.0 and director.get_stars() == 0 and director.get_wanted_text() == "WANTED [-----] 0/5", "evading far from the police decays the wanted level to zero")
+	_check(director.get_officer_count() == 0 and director.get_active_officers().is_empty() and not _player.is_dead(), "evade withdraws the police (%d officers, player alive %s)" % [director.get_officer_count(), str(not _player.is_dead())])
+	hud.refresh()
+	_check(not hud.is_wanted_label_visible() and not hud.is_rob_prompt_visible(), "HUD hides the wanted label after evading")
+
+	# --- Phase C: player death clears the wanted level -----------------------
+	await _place_player(kiosk_spot)
+	await _tap_action("rob")
+	var dispatched_c: bool = await _wait_until(func() -> bool: return director.get_officer_count() == 4, 10)
+	_check(dispatched_c and director.is_wanted() and director.get_stars() == 2, "third robbery starts wanted for the death test")
+	_player.apply_damage(999.0)
+	await _wait_physics_frames(1)
+	_check(_player.is_dead(), "lethal damage kills the player while wanted")
+	var death_cleared: bool = await _wait_until(func() -> bool: return not director.is_wanted(), 10)
+	_check(death_cleared and director.get_heat() == 0.0 and director.get_officer_count() == 0 and not director.is_busted_banner_visible(),
+		"player death clears the wanted level and withdraws the police (no BUSTED banner)")
+	hud.refresh()
+	_check(not hud.is_wanted_label_visible() and not hud.is_rob_prompt_visible(), "HUD hides the wanted label while the player is dead")
+	var respawned: bool = await _wait_until(func() -> bool: return not _player.is_dead(), 200)
+	await _wait_physics_frames(6)
+	_check(respawned and not director.is_wanted() and _flat_distance(_player.global_position, spawn_point) < 0.6 and _player.get_health() == 100.0,
+		"player respawns clean at the start point after a wanted death (%.2f m)" % _flat_distance(_player.global_position, spawn_point))
 
 
 # --- Helpers for the combat checks -------------------------------------------

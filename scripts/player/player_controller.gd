@@ -22,6 +22,7 @@ extends CharacterBody3D
 signal damaged(amount: float, remaining: float)
 signal died()
 signal respawned()
+signal busted()
 
 # --- Movement tuning (metres, seconds) --------------------------------------
 const WALK_SPEED := 4.5
@@ -151,6 +152,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _vehicle != null:
 		# While driving, the chase camera owns the look input.
+		return
+	if event.is_action_pressed("rob"):
+		if _try_rob_kiosk():
+			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion := event as InputEventMouseMotion
@@ -592,6 +597,30 @@ func _respawn() -> void:
 		_combat.reset_loadout()
 	_state_machine.update(true, Vector3.ZERO, false, false, false)
 	respawned.emit()
+
+
+## Milestone 06: the host/solo director got the player BUSTED. Respawning at
+## the slot spawn restores health and loadout; the wanted level is already
+## cleared by [WantedDirector].
+func apply_busted() -> void:
+	if _is_remote_proxy or is_driving():
+		return
+	_respawn()
+	busted.emit()
+
+
+## Tries the Quick Cash kiosk robbery at the current location. On a co-op client
+## the request goes to the host, which validates the proxy near the kiosk.
+func _try_rob_kiosk() -> bool:
+	if is_dead() or is_driving():
+		return false
+	var director := get_tree().get_first_node_in_group("wanted_director") as WantedDirector
+	if director == null or not director.is_player_near_kiosk(self):
+		return false
+	if NetworkSession.is_client():
+		NetworkSession.wanted.request_robbery()
+		return true
+	return director.request_robbery(self)
 
 
 ## Adds a recoil kick in radians: positive pitch looks up, yaw is signed.
