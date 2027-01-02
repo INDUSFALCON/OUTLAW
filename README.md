@@ -290,14 +290,17 @@ exports/, artifacts/     Git-ignored build outputs / captures (each has a .gdign
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How performance is measured and what the current numbers do (and do not) prove |
 | [docs/ASSET_LICENSES.md](docs/ASSET_LICENSES.md) | Provenance and license register for every asset |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history and direction changes |
+| [docs/ROADMAP_30_DAY.md](docs/ROADMAP_30_DAY.md) | Confirmed 30-day plan to turn v0.5.0 into a complete low/medium-poly small game (v0.6.0 at Day 14, v0.7.0 at Day 30), plus the later-expansion plan |
 
 Design references: `PROJECT_OUTLAW_GDD_TDD_v1.md` (GDD/TDD) and `PROJECT_OUTLAW_MASTER_PROMPT_v1.md`, superseded on
 browser-first delivery by the native-PC-only decision above. (Both reference files are absent from this repository.)
 The v0.5.0 "Heat" wanted-level/police-response prototype is documented in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) section 6.8 (rules and director) and section 7.8 (co-op replication); the
-v0.4.0 co-op networking prototype is in section 7. System-specific documents suggested by the master prompt (world
-streaming, save system, performance budget) will be added when those systems exist; this repository documents only
-what is implemented.
+v0.4.0 co-op networking prototype is in section 7. The agreed next phase is the 30-day build described in
+[docs/ROADMAP_30_DAY.md](docs/ROADMAP_30_DAY.md) (a complete compact low/medium-poly game by Day 30, with a one-district
+v0.6.0 at Day 14 and later expansion planned after Day 30). System-specific documents suggested by the master prompt
+(world streaming, save system, performance budget) will be added when those systems exist; this repository documents
+only what is implemented.
 
 ## Scope boundaries (what is intentionally not here yet)
 
